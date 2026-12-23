@@ -72,7 +72,15 @@ const notes=typeof p.notes==="string"?p.notes.trim().slice(0,400):"";const langu
     const saved=await env.DB.prepare("SELECT * FROM table_orders WHERE order_key=?").bind(p.key).first();if(!saved)return json({error:"Table or items changed"},409);if(saved.holder!==p.holder)return json({error:"Invalid order key"},403);return json(publicOrder(saved),ins.meta?.changes?201:200);
    }
    if(path==="/api/staff/orders"&&request.method==="GET"){
-    const rows=await env.DB.prepare("SELECT * FROM table_orders WHERE kitchen_state!='done' AND (status='accepted' OR created_at>?) OR (kitchen_state='done' AND completed_at>?) ORDER BY CASE WHEN kitchen_state='done' THEN 1 ELSE 0 END, created_at DESC LIMIT 200").bind(now-86400000,now-86400000).all();return json({orders:(rows.results||[]).map(staffOrder),whatsapp_configured:waConfigured(env)});
+    const rows=await env.DB.prepare("SELECT * FROM table_orders WHERE kitchen_state!='done' AND (status='accepted' OR created_at>?) ORDER BY created_at DESC LIMIT 200").bind(now-86400000).all();return json({orders:(rows.results||[]).map(staffOrder),whatsapp_configured:waConfigured(env)});
+   }
+   if(path==="/api/staff/completed"&&request.method==="GET"){
+    const before=url.searchParams.get("before"),ref=url.searchParams.get("ref");
+    if((before!==null||ref!==null)&&(!before||!/^\d+$/.test(before)||!Number.isSafeInteger(Number(before))||!validRef(ref)))return json({error:"Invalid history cursor"},400);
+    const query="SELECT * FROM table_orders WHERE kitchen_state='done'";
+    const rows=before!==null?await env.DB.prepare(query+" AND (completed_at<? OR (completed_at=? AND ref<?)) ORDER BY completed_at DESC, ref DESC LIMIT ?").bind(Number(before),Number(before),ref,51).all():await env.DB.prepare(query+" ORDER BY completed_at DESC, ref DESC LIMIT ?").bind(51).all();
+    const result=rows.results||[],page=result.slice(0,50),last=page.at(-1);
+    return json({orders:page.map(staffOrder),next:result.length>50?{before:last.completed_at,ref:last.ref}:null});
    }
    if(path==="/api/staff/payment"&&request.method==="POST"){
     const p=await request.json();if(typeof p.ref!=="string"||!/^KH-[A-F0-9]{10}$/.test(p.ref)||!["cash","card"].includes(p.method))return json({error:"Invalid payment confirmation"},400);

@@ -111,12 +111,31 @@ test("direct kitchen login keeps station selection",async()=>{
  assert.equal(response.status,303);assert.equal(response.headers.get("location"),"/staff?view=kitchen")
 });
 
-test("photo prices match menu and unverified items cannot be ordered",async()=>{
+test("photo and sourced delivery prices match menu and server total",async()=>{
  const code=await(await call("/catalog.js")).text();const {default:m}=await import("data:text/javascript;base64,"+Buffer.from(code+"\nexport default allowedMenu.map(m=>({...m,sizes:sizes(m)}))").toString("base64"));
  const byid=id=>m.find(x=>x.id===id);assert.deepEqual(byid(0).sizes.map(s=>s.price),[470,570,670]);assert.deepEqual(byid(15).sizes,[{label:"S",price:470},{label:"L",price:670}]);
  for(const [id,price] of [[4,950],[5,770],[6,820],[7,650],[8,700],[11,770],[12,770],[13,770],[14,770],[18,670],[19,600],[20,600],[21,600],[22,770],[24,520],[33,170],[34,210],[37,110]])assert.equal(byid(id).price,price);
- assert.deepEqual(m.filter(x=>x.priceConfirmed===false).map(x=>x.id),[9,10,16,17,25,35,36]);
+ assert.deepEqual(m.filter(x=>x.priceConfirmed===false).map(x=>x.id),[]);for(const [id,price] of [[9,950],[10,1150],[16,3200],[17,790],[25,500],[35,250],[36,190]])assert.equal(byid(id).price,price);
  const headers={origin:site,"content-type":"application/json"};const holder="5".repeat(64),key="6".repeat(64);
  assert.equal((await call("/api/tables/claim",{method:"POST",headers,body:JSON.stringify({table:30,holder})})).status,200);
- assert.equal((await call("/api/orders",{method:"POST",headers,body:JSON.stringify({table:30,holder,key,items:[{id:9,size:"Regular",qty:1}]})})).status,409);
+ const res=await call("/api/orders",{method:"POST",headers,body:JSON.stringify({table:30,holder,key,items:[{id:9,size:"Regular",qty:1}]})});assert.equal(res.status,201);assert.equal((await res.json()).total,950);
+});
+
+test("completed history is staff-only, excludes active tickets and retrieves older orders",async()=>{
+ assert.equal((await call("/api/staff/completed")).status,403);
+ assert.equal((await call("/api/staff/completed?before=bad",{headers:admin})).status,400);
+ const saved=db.prepare("SELECT ref FROM table_orders WHERE kitchen_state='done'").get();assert.ok(saved);
+ db.prepare("UPDATE table_orders SET completed_at=? WHERE ref=?").run(Date.now()-3*86400000,saved.ref);
+ const live=await (await call("/api/staff/orders",{headers:admin})).json();assert.ok(live.orders.every(x=>x.status!=="done"));
+ const history=await (await call("/api/staff/completed",{headers:admin})).json();assert.ok(history.orders.some(x=>x.ref===saved.ref));assert.ok(history.orders.every(x=>x.status==="done"));assert.equal(history.next,null);
+ const html=await(await call("/staff?view=kitchen",{headers:admin})).text();assert.match(html,/id="historyTab"/);assert.match(html,/id="historyPanel"/);
+});
+test("completed history paginates without duplicates even with identical completion times",async()=>{
+ const rows=Array.from({length:53},(_,i)=>({ref:"KH-"+(0x10000+i).toString(16).padStart(10,"0").toUpperCase(),key:(0x20000+i).toString(16).padStart(64,"0")}));
+ const at=Date.now()-10000;
+ const insert=db.prepare("INSERT INTO table_orders(ref,order_key,table_no,holder,items,notes,total,language,status,created_at,kitchen_state,completed_at) VALUES(?,?,1,?,'[]','',0,'en','accepted',?,'done',?)");
+ for(const x of rows)insert.run(x.ref,x.key,"a".repeat(64),at,at);
+ const one=await (await call("/api/staff/completed",{headers:admin})).json();assert.equal(one.orders.length,50);assert.ok(one.next);
+ const two=await (await call("/api/staff/completed?"+new URLSearchParams(one.next),{headers:admin})).json();assert.equal(two.orders.length,4);assert.equal(two.next,null);
+ assert.equal(new Set([...one.orders,...two.orders].map(o=>o.ref)).size,54);
 });

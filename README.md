@@ -88,3 +88,21 @@ Official docs: https://developers.cloudflare.com/workers/ci-cd/builds/git-integr
 - Scan links of form `https://YOUR-WORKER.workers.dev/?table=1` for each confirmed physical table. The user must reserve on the page.
 
 Before opening this to unrestricted customer traffic: sample menu prices/options/allergens and table count must be verified, loyalty terms agreed, public abuse prevention (e.g. table-specific signed QR tokens and throttling), retention/privacy and deletion/cancellation/fulfillment workflow added, and POS/fiscal reporting tested. No existing demo orders or customer data were exported. Actual business pricing, table count and WhatsApp sender ownership require venue confirmation. Existing POS remains the record of cash and card sales.
+
+### Additional pricing references (23 Dec 2026)
+
+Only seven previously pending items were updated. The existing photographed menu prices, branch, table codes, and counter payment workflow remain unchanged.
+
+| Item | Price | Source |
+|---|---:|---|
+| Chicken Caesar wrap | €9.50 | [Wolt, Kebab House Vaidavas](https://wolt.com/lv/lva/riga/restaurant/kebab-house-riga-vaidavas) |
+| Crispy chicken wrap | €11.50 | [Wolt, Dzirciema](https://wolt.com/lv/lva/riga/restaurant/kebab-house-dzirciema-7a-riga) |
+| Mega plate + two 1.5 L drinks | €32.00 | [Wolt, Dzirciema](https://wolt.com/lv/lva/riga/restaurant/kebab-house-dzirciema-7a-riga) |
+| Kids' meal | €7.90 | [Wolt, Dzirciema](https://wolt.com/lv/lva/riga/restaurant/kebab-house-dzirciema-7a-riga) |
+| Spring rolls | €5.00 | [Kebab House official menu](https://www.kebabhouse.lv/kebabs-riga-edienkarte) |
+| Crodo Lemon Soda 0.33 L | €2.50 | [Bolt Food, Kebab House Dzirnavu](https://new-food.bolt.eu/lv-lv/3-riga/venue/378-kebab-house-dzirnavu/c/6192568757602413) |
+| Lemonade 0.5 L | €1.90 | [Kebab House official menu](https://www.kebabhouse.lv/kebabs-riga-edienkarte) |
+
+The two official-menu fallback items have no matching delivery-platform listing located. Cross-branch delivery prices can differ from the Dzirciema counter price. Staff should confirm serving availability and final prices before payment.
+
+Tablet cashier and kitchen stations have an Active orders / Completed orders switch. Completed history is protected and loads in pages of 50 (refresh to update). Kitchen uses a repeating warning tone until all new paid tickets are accepted; reception uses a distinct two-strike pickup bell. Enable audio once on each station after loading.
