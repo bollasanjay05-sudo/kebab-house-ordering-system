@@ -57,7 +57,7 @@ test("two devices cannot claim same table; payment gate and English canonical or
  assert.equal((await(await post("/api/tables/claim",{table:1,holder:h1})).json()).expires,one.expires);
  assert.equal((await post("/api/orders",{table:1,holder:h2,key,items:[{id:0,size:"L",qty:1}]})).status,409);
  const req={table:1,holder:h1,key,language:"ru",items:[{id:0,size:"L",qty:2}],total:1};
- let r=await post("/api/orders",req);assert.equal(r.status,201);const o=await r.json();assert.equal(o.total,1600);assert.equal(o.status,"pending");assert.equal(o.items[0].name,"Chicken kebab");assert.equal(o.language,"ru");
+ let r=await post("/api/orders",req);assert.equal(r.status,201);const o=await r.json();assert.equal(o.total,1340);assert.equal(o.status,"pending");assert.equal(o.items[0].name,"Chicken kebab");assert.equal(o.language,"ru");
  r=await post("/api/orders",req);assert.equal((await r.json()).ref,o.ref);
  assert.equal((await call("/staff")).status,401);assert.equal((await call("/staff",{headers:admin})).status,200);
  assert.equal((await call("/api/staff/orders")).status,403);
@@ -109,4 +109,14 @@ test("direct kitchen login keeps station selection",async()=>{
  assert.equal(page.headers.get("referrer-policy"),"same-origin");
  const response=await call("/staff/login?view=kitchen",{method:"POST",headers:{origin:site,"CF-Connecting-IP":"192.0.2.3"},body:new URLSearchParams({password:env.STAFF_PASSWORD})});
  assert.equal(response.status,303);assert.equal(response.headers.get("location"),"/staff?view=kitchen")
+});
+
+test("photo prices match menu and unverified items cannot be ordered",async()=>{
+ const code=await(await call("/catalog.js")).text();const {default:m}=await import("data:text/javascript;base64,"+Buffer.from(code+"\nexport default allowedMenu.map(m=>({...m,sizes:sizes(m)}))").toString("base64"));
+ const byid=id=>m.find(x=>x.id===id);assert.deepEqual(byid(0).sizes.map(s=>s.price),[470,570,670]);assert.deepEqual(byid(15).sizes,[{label:"S",price:470},{label:"L",price:670}]);
+ for(const [id,price] of [[4,950],[5,770],[6,820],[7,650],[8,700],[11,770],[12,770],[13,770],[14,770],[18,670],[19,600],[20,600],[21,600],[22,770],[24,520],[33,170],[34,210],[37,110]])assert.equal(byid(id).price,price);
+ assert.deepEqual(m.filter(x=>x.priceConfirmed===false).map(x=>x.id),[9,10,16,17,25,35,36]);
+ const headers={origin:site,"content-type":"application/json"};const holder="5".repeat(64),key="6".repeat(64);
+ assert.equal((await call("/api/tables/claim",{method:"POST",headers,body:JSON.stringify({table:30,holder})})).status,200);
+ assert.equal((await call("/api/orders",{method:"POST",headers,body:JSON.stringify({table:30,holder,key,items:[{id:9,size:"Regular",qty:1}]})})).status,409);
 });

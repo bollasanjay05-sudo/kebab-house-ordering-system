@@ -38,3 +38,6 @@ Object.assign(translations,{
 "Your order is ready! Please collect it at the counter.":["Tavs pasūtījums ir gatavs! Saņem to pie kases.","Ваш заказ готов! Заберите его на кассе."],
 "The kitchen is preparing your food.":["Virtuve gatavo tavu ēdienu.","Кухня готовит ваш заказ."]
 });
+
+Object.assign(translations,{"Price pending confirmation":["Cena jāapstiprina","Цена уточняется"],"Ask staff":["Jautā darbiniekiem","Уточните у персонала"]});
+russianDishes[4]="Минская торпеда";russianDishes[37]="Вода 0,3 л";
