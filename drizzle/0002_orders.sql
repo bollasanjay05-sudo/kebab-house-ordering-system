@@ -1,0 +1,3 @@
+CREATE TABLE IF NOT EXISTS table_claims (table_no INTEGER PRIMARY KEY CHECK(table_no BETWEEN 1 AND 30), holder TEXT NOT NULL, expires_at INTEGER NOT NULL);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS table_orders (ref TEXT PRIMARY KEY, order_key TEXT NOT NULL UNIQUE, table_no INTEGER NOT NULL, holder TEXT NOT NULL, items TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', total INTEGER NOT NULL, language TEXT NOT NULL DEFAULT 'lv', loyalty TEXT, status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','accepted')), payment_method TEXT, created_at INTEGER NOT NULL, accepted_at INTEGER);

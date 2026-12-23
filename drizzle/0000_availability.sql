@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS item_availability (item_id INTEGER PRIMARY KEY CHECK(item_id >= 0), available INTEGER NOT NULL CHECK(available IN (0,1)), updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
