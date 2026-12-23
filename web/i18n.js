@@ -21,3 +21,20 @@ const russianDishes=["Кебаб с курицей","Кебаб с говяди�
 Object.assign(translations,{
 "Choose table":["Izvēlies galdiņu","Выберите стол"],"Occupied":["Aizņemts","Занят"],"Reserve table":["Rezervēt galdiņu","Забронировать стол"],"Your table is reserved for":["Tavs galdiņš rezervēts uz","Ваш стол забронирован на"],"minutes":["minūtēm","мин."],"Choose your table to start a 20-minute reservation.":["Izvēlies galdiņu, lai rezervētu to uz 20 minūtēm.","Выберите стол для бронирования на 20 минут."],"This table is already occupied.":["Šis galdiņš jau ir aizņemts.","Этот стол уже занят."],"Table reserved.":["Galdiņš rezervēts.","Стол забронирован."],"Could not reserve table.":["Neizdevās rezervēt galdiņu.","Не удалось забронировать стол."],"AWAITING PAYMENT":["GAIDA APMAKSU","ОЖИДАЕТ ОПЛАТЫ"],"PAYMENT CONFIRMED • ORDER ACCEPTED":["APMAKSA APSTIPRINĀTA • PASŪTĪJUMS PIEŅEMTS","ОПЛАТА ПОДТВЕРЖДЕНА • ЗАКАЗ ПРИНЯТ"],"Order received! Payment confirmed by staff. Your food is now being prepared.":["Pasūtījums saņemts! Darbinieks apstiprināja apmaksu. Tavu ēdienu sāk gatavot.","Заказ принят! Сотрудник подтвердил оплату. Ваше блюдо готовится."],"Show your order number at the counter. Staff will accept it after payment.":["Uzrādi pasūtījuma numuru kasē. Darbinieks pieņems pasūtījumu pēc apmaksas.","Покажите номер заказа на кассе. Сотрудник примет заказ после оплаты."],"Table or items changed. Please check your table and cart.":["Galdiņš vai ēdieni mainījušies. Pārbaudi grozu un galdiņu.","Стол или блюда изменились. Проверьте стол и корзину."],"Order could not be submitted. Try again.":["Pasūtījumu neizdevās iesniegt. Mēģini vēlreiz.","Не удалось оформить заказ. Попробуйте снова."],"Connection issue. Retry the same order.":["Savienojuma kļūda. Mēģini nosūtīt to pašu pasūtījumu vēlreiz.","Ошибка соединения. Повторите отправку того же заказа."]
 });
+
+Object.assign(translations,{
+"ORDER AT COUNTER • DZIRCIEMA":["PASŪTI • DZIRCIEMS","ЗАКАЗ У КАССЫ • ДЗИРЦИЕМС"],
+"Pay at the counter. Confirm the final price with staff.":["Apmaksa kasē. Precizē gala cenu pie darbiniekiem.","Оплата на кассе. Уточните окончательную цену у сотрудников."],
+"Restaurant ordering • Dzirciema.":["Pasūtījumi restorānā • Dzirciems.","Заказы в ресторане • Дзирциемс."],
+"Create a free digital loyalty card. No name or phone number is needed.":["Izveido bezmaksas digitālo lojalitātes karti. Vārds un tālrunis nav nepieciešami.","Создайте бесплатную цифровую карту лояльности. Имя и телефон не нужны."],
+"Send my payment confirmation on WhatsApp":["Nosūtīt apmaksas apstiprinājumu WhatsApp","Отправить подтверждение оплаты в WhatsApp"],
+"Your WhatsApp number (with country code)":["Tavs WhatsApp numurs (ar valsts kodu)","Ваш номер WhatsApp (с кодом страны)"],
+"Used only for this order confirmation. Optional; you can follow the order here instead.":["Tikai šī pasūtījuma apstiprināšanai. Pēc izvēles; pasūtījuma statusu var skatīt šeit.","Только для подтверждения этого заказа. Необязательно; статус можно отслеживать здесь."],
+"Enter a valid international WhatsApp number.":["Ievadi derīgu starptautisko WhatsApp numuru.","Введите действительный международный номер WhatsApp."],
+"ORDER COMPLETED":["PASŪTĪJUMS PABEIGTS","ЗАКАЗ ВЫПОЛНЕН"],
+"READY FOR PICKUP":["GATAVS SAŅEMŠANAI","ГОТОВ К ВЫДАЧЕ"],
+"PREPARING":["GATAVO","ГОТОВИТСЯ"],
+"Thank you! Your order is complete.":["Paldies! Tavs pasūtījums ir pabeigts.","Спасибо! Ваш заказ выполнен."],
+"Your order is ready! Please collect it at the counter.":["Tavs pasūtījums ir gatavs! Saņem to pie kases.","Ваш заказ готов! Заберите его на кассе."],
+"The kitchen is preparing your food.":["Virtuve gatavo tavu ēdienu.","Кухня готовит ваш заказ."]
+});

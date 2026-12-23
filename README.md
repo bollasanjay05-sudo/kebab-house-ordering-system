@@ -1,12 +1,32 @@
 # Kebab House · Dzirciema table ordering
 
-Portable test version for your own GitHub repository and Cloudflare Workers account. Uses Cloudflare D1 for shared orders, table reservations, availability and loyalty. No ChatGPT or OpenAI identity headers are used.
+**Deployed:** https://kebab-house-dzirciema.bollasanjay05.workers.dev/  
+**Cashier:** /staff?view=cashier  
+**Kitchen:** /staff?view=kitchen
+
+Payment → kitchen accepts → marks ready → cashier collects. Enable sound separately on both stations and keep both visible in separate windows or devices. Staff can free a table early. Guest status refreshes as it progresses. The shared database prevents double table claims; nine automated tests cover 20 concurrent guests and duplicate prevention.
+
+## WhatsApp confirmation setup
+
+Configure the authorized restaurant WhatsApp Business Platform number, with a production access token and an approved utility template with one positional parameter (order reference) in Latvian, Russian and English. Add these values in Cloudflare Worker runtime **Secrets**, never in GitHub or the frontend:
+
+- WA_PHONE_NUMBER_ID: business phone number ID, not telephone number
+- WA_ACCESS_TOKEN: production token with whatsapp_business_messaging permission
+- WA_GRAPH_VERSION: supported Graph API version, e.g. v27.0
+- WA_CONFIRM_TEMPLATE: approved template name, e.g. order_confirmed
+
+The customer checkbox/number input appears only when configuration is present; customer must opt in. Payment automatically claims and submits one template message per order. Failed or missing configuration is shown; uncertain delivery is not blindly retried. API submission is not proof of delivery. The template is not yet approved/connected.
+
+Migration 0004 was applied to the live D1 database using the dashboard console. For this existing database, do not replay 0004 manually; future schema changes must use new migrations. For a fresh database apply all migrations.
+
+
+Standalone restaurant ordering application on GitHub and Cloudflare Workers. Uses Cloudflare D1 for shared orders, table reservations, availability and loyalty. No ChatGPT or OpenAI identity headers are used.
 
 ## Features
 - Customer page `/`: LV / RU / EN with sizes, cart, order number and 20-minute shared table claim.
 - Staff page `/staff`: separate password login; staff receive canonical English menu items. Confirm cash/card in the old POS before marking paid. Customer page shows confirmation after staff click.
 - Sold-out switches and loyalty stamps. Local opt-in nearby reminder works only while the page is open.
-- WhatsApp opens a prefilled TEST ORDER to the branch number; the customer must tap Send. No WhatsApp Business API, automatic background marketing or fiscal printer connection.
+- WhatsApp opens a prefilled order to the branch number; the customer must tap Send. Payment confirmations have a Business API integration requiring authorized credentials and approved templates. No automatic background marketing or fiscal printer connection.
 
 ## 1. GitHub (private)
 Install Node.js 24 LTS and Git. Unzip the project, create an **empty private** repo in your GitHub account called `kebab-house-dzirciema`. From this folder, run:
@@ -67,4 +87,4 @@ Official docs: https://developers.cloudflare.com/workers/ci-cd/builds/git-integr
 - Confirm a visitor without the staff password cannot use the staff dashboard or change stock/payment.
 - Scan links of form `https://YOUR-WORKER.workers.dev/?table=1` for each confirmed physical table. The user must reserve on the page.
 
-This is not ready for uncontrolled public restaurant use: sample menu prices/options/allergens and table count must be verified, loyalty terms agreed, public abuse prevention (e.g. table-specific signed QR tokens and throttling), retention/privacy and deletion/cancellation/fulfillment workflow added, and POS/fiscal reporting tested. No existing demo orders or customer data were exported. Keep the WhatsApp draft marked TEST until business approval. Actual business messages require an authorized WhatsApp Business integration. Existing POS remains the record of cash and card sales.
+Before opening this to unrestricted customer traffic: sample menu prices/options/allergens and table count must be verified, loyalty terms agreed, public abuse prevention (e.g. table-specific signed QR tokens and throttling), retention/privacy and deletion/cancellation/fulfillment workflow added, and POS/fiscal reporting tested. No existing demo orders or customer data were exported. Actual business pricing, table count and WhatsApp sender ownership require venue confirmation. Existing POS remains the record of cash and card sales.

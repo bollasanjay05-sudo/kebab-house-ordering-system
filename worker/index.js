@@ -1,5 +1,5 @@
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
-export default {async fetch(request,env){
+export default {async fetch(request,env,ctx){
  const url=new URL(request.url),path=url.pathname;
  const auth=await authRoutes(request,env,path);if(auth)return auth;
  if(path==="/"&&request.method==="GET")return new Response(HTML,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}});
@@ -23,22 +23,26 @@ export default {async fetch(request,env){
    return json({ok:true});
   }catch(e){console.error("Loyalty store failure",e?.message);return json({error:"Loyalty unavailable"},503)}
  }
+ if(path==="/api/whatsapp"&&request.method==="GET")return json({enabled:waConfigured(env)});
  if(path==="/catalog.js"&&request.method==="GET")return new Response(CATALOG,{headers:{"content-type":"text/javascript; charset=utf-8","cache-control":"no-store"}});
  if(path==="/staff"||path==="/staff.js"){
   if(request.method!=="GET")return new Response("Method not allowed",{status:405});
-  if(!(await manager(request,env)))return path==="/staff"?page():new Response("Staff access denied.",{status:403,headers:{"cache-control":"no-store"}});
+  if(!(await manager(request,env)))return path==="/staff"?page("",401,url.searchParams.get("view")):new Response("Staff access denied.",{status:403,headers:{"cache-control":"no-store"}});
   return new Response(path==="/staff"?STAFF:STAFFJS,{headers:{"content-type":path==="/staff"?"text/html; charset=utf-8":"text/javascript; charset=utf-8","cache-control":"no-store"}});
  }
  const validKey=k=>typeof k==="string"&&/^[a-f0-9]{64}$/.test(k);
  const validTable=n=>Number.isInteger(n)&&n>=1&&n<=30;
- const publicOrder=o=>({ref:o.ref,table:o.table_no,items:JSON.parse(o.items),notes:o.notes,total:o.total,language:o.language,loyalty:o.loyalty,status:o.status,payment_method:o.payment_method,created_at:o.created_at,accepted_at:o.accepted_at});
+ const publicOrder=o=>({ref:o.ref,table:o.table_no,items:JSON.parse(o.items),notes:o.notes,total:o.total,language:o.language,loyalty:o.loyalty,status:o.status==="pending"?"pending":o.kitchen_state==="waiting"?"accepted":o.kitchen_state,payment_method:o.payment_method,created_at:o.created_at,accepted_at:o.accepted_at,ready_at:o.ready_at,completed_at:o.completed_at,whatsapp_status:o.whatsapp_status});
+ const staffOrder=o=>publicOrder(o);
+ const validRef=ref=>typeof ref==="string"&&/^KH-[A-F0-9]{10}$/.test(ref);
+ const scheduleWA=ref=>{const task=sendPaidWhatsApp(env,ref).catch(()=>console.error("WhatsApp dispatch failure"));if(ctx?.waitUntil)ctx.waitUntil(task);return task};
  if(path==="/api/tables"||path==="/api/tables/claim"||path==="/api/orders"||path==="/api/orders/status"||path.startsWith("/api/staff/")){
   try{
    if(path.startsWith("/api/staff/")&&!(await manager(request,env)))return json({error:"Staff access required"},403);
    if(request.method==="POST"&&request.headers.get("origin")!==url.origin)return json({error:"Invalid origin"},403);
    const now=Date.now();
    if(path==="/api/tables"&&request.method==="GET"){
-    const rows=await env.DB.prepare("SELECT table_no,expires_at FROM table_claims WHERE expires_at>? ORDER BY table_no").bind(now).all();return json({tables:rows.results||[]});
+    const h=request.headers.get("X-Table-Holder");const rows=await env.DB.prepare("SELECT table_no,expires_at,CASE WHEN holder=? THEN 1 ELSE 0 END AS mine FROM table_claims WHERE expires_at>? ORDER BY table_no").bind(validKey(h)?h:"",now).all();return json({tables:rows.results||[]});
    }
    if(path==="/api/tables/claim"&&request.method==="POST"){
     const p=await request.json();if(!validTable(p.table)||!validKey(p.holder))return json({error:"Invalid table"},400);
@@ -58,20 +62,40 @@ export default {async fetch(request,env){
     const hold=await env.DB.prepare("SELECT holder,expires_at FROM table_claims WHERE table_no=?").bind(p.table).first();if(!hold||hold.holder!==p.holder||hold.expires_at<=now)return json({error:"Table reservation expired"},409);
     const avail=(await env.DB.prepare("SELECT item_id FROM item_availability WHERE available=0").all()).results||[];const sold=new Set(avail.map(x=>x.item_id));let total=0,items=[],seen=new Set();
     for(const i of p.items){const m=MENU.find(x=>x.id===i.id),size=m?.sizes.find(s=>s.label===i.size),key=i.id+":"+i.size;if(!m||!size||!Number.isInteger(i.qty)||i.qty<1||i.qty>25||seen.has(key))return json({error:"Invalid item"},400);if(sold.has(i.id))return json({error:"Item unavailable"},409);seen.add(key);total+=size.price*i.qty;items.push({id:m.id,name:m.name,lv:m.lv,size:size.label,qty:i.qty,price:size.price})}
-    if(total>50000)return json({error:"Order too large"},400);const notes=typeof p.notes==="string"?p.notes.trim().slice(0,400):"";const language=["lv","ru","en"].includes(p.language)?p.language:"lv";const loyalty=typeof p.loyalty==="string"&&/^KH-[A-F0-9]{16}$/.test(p.loyalty)?p.loyalty:null;
+    if(total>50000)return json({error:"Order too large"},400);
+    let phone=null;if(p.wa_consent===true){if(!waConfigured(env))return json({error:"WhatsApp confirmation unavailable"},409);if(typeof p.phone!=="string"||!/^\+[1-9]\d{7,14}$/.test(p.phone))return json({error:"Invalid WhatsApp number"},400);phone=p.phone;}
+const notes=typeof p.notes==="string"?p.notes.trim().slice(0,400):"";const language=["lv","ru","en"].includes(p.language)?p.language:"lv";const loyalty=typeof p.loyalty==="string"&&/^KH-[A-F0-9]{16}$/.test(p.loyalty)?p.loyalty:null;
     const validLoyalty=loyalty&&(await env.DB.prepare("SELECT code FROM loyalty_cards WHERE code=?").bind(loyalty).first())?loyalty:null;
     const ref="KH-"+crypto.randomUUID().replace(/-/g,"").slice(0,10).toUpperCase();
     // Independently recheck hold and sold-out rows in the INSERT statement; duplicate request keys are idempotent.
-    const ins=await env.DB.prepare("INSERT OR IGNORE INTO table_orders(ref,order_key,table_no,holder,items,notes,total,language,loyalty,status,created_at) SELECT ?,?,?,?,?,?,?,?,?, 'pending',? WHERE EXISTS (SELECT 1 FROM table_claims WHERE table_no=? AND holder=? AND expires_at>?) AND NOT EXISTS (SELECT 1 FROM item_availability WHERE available=0 AND item_id IN (SELECT value FROM json_each(?)))").bind(ref,p.key,p.table,p.holder,JSON.stringify(items),notes,total,language,validLoyalty,now,p.table,p.holder,Date.now(),JSON.stringify(items.map(i=>i.id))).run();
+    const ins=await env.DB.prepare("INSERT OR IGNORE INTO table_orders(ref,order_key,table_no,holder,items,notes,total,language,loyalty,status,created_at,customer_phone,whatsapp_status) SELECT ?,?,?,?,?,?,?,?,?, 'pending',?,?,? WHERE EXISTS (SELECT 1 FROM table_claims WHERE table_no=? AND holder=? AND expires_at>?) AND NOT EXISTS (SELECT 1 FROM item_availability WHERE available=0 AND item_id IN (SELECT value FROM json_each(?)))").bind(ref,p.key,p.table,p.holder,JSON.stringify(items),notes,total,language,validLoyalty,now,phone,phone?"waiting_payment":"none",p.table,p.holder,Date.now(),JSON.stringify(items.map(i=>i.id))).run();
     const saved=await env.DB.prepare("SELECT * FROM table_orders WHERE order_key=?").bind(p.key).first();if(!saved)return json({error:"Table or items changed"},409);if(saved.holder!==p.holder)return json({error:"Invalid order key"},403);return json(publicOrder(saved),ins.meta?.changes?201:200);
    }
    if(path==="/api/staff/orders"&&request.method==="GET"){
-    const rows=await env.DB.prepare("SELECT * FROM table_orders WHERE status='pending' OR created_at>? ORDER BY created_at DESC LIMIT 100").bind(now-86400000).all();return json({orders:(rows.results||[]).map(publicOrder)});
+    const rows=await env.DB.prepare("SELECT * FROM table_orders WHERE kitchen_state!='done' AND (status='accepted' OR created_at>?) OR (kitchen_state='done' AND completed_at>?) ORDER BY CASE WHEN kitchen_state='done' THEN 1 ELSE 0 END, created_at DESC LIMIT 200").bind(now-86400000,now-86400000).all();return json({orders:(rows.results||[]).map(staffOrder),whatsapp_configured:waConfigured(env)});
    }
    if(path==="/api/staff/payment"&&request.method==="POST"){
     const p=await request.json();if(typeof p.ref!=="string"||!/^KH-[A-F0-9]{10}$/.test(p.ref)||!["cash","card"].includes(p.method))return json({error:"Invalid payment confirmation"},400);
-    await env.DB.prepare("UPDATE table_orders SET status='accepted',payment_method=?,accepted_at=? WHERE ref=? AND status='pending'").bind(p.method,now,p.ref).run();
-    const row=await env.DB.prepare("SELECT * FROM table_orders WHERE ref=?").bind(p.ref).first();if(!row)return json({error:"Order not found"},404);if(row.payment_method!==p.method)return json({error:"Payment already confirmed using another method"},409);return json(publicOrder(row));
+    await env.DB.prepare("UPDATE table_orders SET status='accepted',payment_method=?,accepted_at=?,whatsapp_status=CASE WHEN customer_phone IS NULL THEN 'none' ELSE 'queued' END WHERE ref=? AND status='pending'").bind(p.method,now,p.ref).run();
+    const row=await env.DB.prepare("SELECT * FROM table_orders WHERE ref=?").bind(p.ref).first();if(!row)return json({error:"Order not found"},404);if(row.payment_method!==p.method)return json({error:"Payment already confirmed using another method"},409);if(row.whatsapp_status==="queued"){const task=scheduleWA(row.ref);if(!ctx?.waitUntil)await task;}return json(staffOrder(await env.DB.prepare("SELECT * FROM table_orders WHERE ref=?").bind(p.ref).first()));
+   }
+   if(path==="/api/staff/release"&&request.method==="POST"){
+    const p=await request.json();if(!validTable(p.table)||!Number.isSafeInteger(p.expires))return json({error:"Invalid table reservation"},400);
+    const changed=await env.DB.prepare("DELETE FROM table_claims WHERE table_no=? AND expires_at=?").bind(p.table,p.expires).run();
+    return changed.meta?.changes?json({ok:true}):json({error:"Table changed; refresh first"},409);
+   }
+   if(path==="/api/staff/workflow"&&request.method==="POST"){
+    const p=await request.json();if(!validRef(p.ref)||!["preparing","ready","done"].includes(p.state))return json({error:"Invalid order state"},400);
+    const prev={preparing:"waiting",ready:"preparing",done:"ready"}[p.state],col={preparing:"kitchen_accepted_at",ready:"ready_at",done:"completed_at"}[p.state];
+    const changed=await env.DB.prepare("UPDATE table_orders SET kitchen_state=?, "+col+"=?, customer_phone=CASE WHEN ?='done' THEN NULL ELSE customer_phone END WHERE ref=? AND status='accepted' AND kitchen_state=?").bind(p.state,now,p.state,p.ref,prev).run();
+    const row=await env.DB.prepare("SELECT * FROM table_orders WHERE ref=?").bind(p.ref).first();if(!row)return json({error:"Order not found"},404);
+    return changed.meta?.changes||row.kitchen_state===p.state?json(staffOrder(row)):json({error:"Order changed; refresh first"},409);
+   }
+   if(path==="/api/staff/whatsapp-retry"&&request.method==="POST"){
+    const p=await request.json();if(!validRef(p.ref))return json({error:"Invalid order"},400);if(!waConfigured(env))return json({error:"WhatsApp not connected"},409);
+    const changed=await env.DB.prepare("UPDATE table_orders SET whatsapp_status='queued' WHERE ref=? AND status='accepted' AND customer_phone IS NOT NULL AND whatsapp_status IN ('not_configured','rejected')").bind(p.ref).run();
+    if(!changed.meta?.changes)return json({error:"Message was already submitted or outcome is uncertain"},409);
+    const task=scheduleWA(p.ref);if(!ctx?.waitUntil)await task;return json({ok:true});
    }
    return json({error:"Method not allowed"},405);
   }catch(e){console.error("Order workflow failure",e?.message);return json({error:"Order service unavailable. Try again."},503)}

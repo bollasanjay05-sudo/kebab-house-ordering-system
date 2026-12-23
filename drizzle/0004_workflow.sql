@@ -1,0 +1,11 @@
+ALTER TABLE table_orders ADD COLUMN kitchen_state TEXT NOT NULL DEFAULT 'waiting' CHECK(kitchen_state IN ('waiting','preparing','ready','done'));
+ALTER TABLE table_orders ADD COLUMN kitchen_accepted_at INTEGER;
+ALTER TABLE table_orders ADD COLUMN ready_at INTEGER;
+ALTER TABLE table_orders ADD COLUMN completed_at INTEGER;
+ALTER TABLE table_orders ADD COLUMN customer_phone TEXT;
+ALTER TABLE table_orders ADD COLUMN whatsapp_status TEXT NOT NULL DEFAULT 'none';
+ALTER TABLE table_orders ADD COLUMN whatsapp_message_id TEXT;
+ALTER TABLE table_orders ADD COLUMN whatsapp_claimed_at INTEGER;
+CREATE INDEX IF NOT EXISTS idx_orders_status_created ON table_orders(status,created_at);
+CREATE INDEX IF NOT EXISTS idx_orders_kitchen ON table_orders(kitchen_state,status);
+CREATE INDEX IF NOT EXISTS idx_claims_expiry ON table_claims(expires_at);

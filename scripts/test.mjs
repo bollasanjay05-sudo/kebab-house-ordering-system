@@ -3,6 +3,7 @@ const db=new DatabaseSync(':memory:');db.exec(await readFile('drizzle/0000_avail
 db.exec(await readFile('drizzle/0001_loyalty.sql','utf8'));
 db.exec(await readFile('drizzle/0002_orders.sql','utf8'));
 db.exec(await readFile('drizzle/0003_staff_login.sql','utf8'));
+db.exec(await readFile('drizzle/0004_workflow.sql','utf8'));
 const env={STAFF_PASSWORD:'local-test-only-password',SESSION_SECRET:'local-test-only-secret-not-for-production',DB:{prepare(sql){const stmt=db.prepare(sql);return {all:async()=>({results:stmt.all()}),bind(...a){return{run:async()=>({meta:stmt.run(...a)}),first:async()=>stmt.get(...a),all:async()=>({results:stmt.all(...a)})}}}}}};
 const site='https://example.test';
 const call=(path,init={})=>worker.fetch(new Request(site+path,init),env);
@@ -67,4 +68,45 @@ test("two devices cannot claim same table; payment gate and English canonical or
  assert.equal((await call("/api/orders/status?key="+"d".repeat(64))).status,404);
  db.prepare("UPDATE table_claims SET expires_at=? WHERE table_no=1").run(Date.now()-1);
  assert.equal((await post("/api/tables/claim",{table:1,holder:h2})).status,200);
+});
+test("20 concurrent customers, duplicate submissions, stale table release and kitchen states",async()=>{
+ const guest={origin:site,"content-type":"application/json"};
+ const post=(path,p,headers=guest)=>call(path,{method:"POST",headers,body:JSON.stringify(p)});
+ const customers=Array.from({length:20},(_,i)=>({table:i+2,holder:(i+2).toString(16).padStart(64,"0"),key:(i+100).toString(16).padStart(64,"0"),items:[{id:0,size:"M",qty:1}],language:"ru"}));
+ const holds=await Promise.all(customers.map(p=>post("/api/tables/claim",p)));assert.ok(holds.every(r=>r.status===200));
+ const reservations=await Promise.all(holds.map(r=>r.json()));
+ const responses=await Promise.all(customers.map(p=>post("/api/orders",p)));assert.ok(responses.every(r=>r.status===201));const rows=await Promise.all(responses.map(r=>r.json()));
+ assert.equal(new Set(rows.map(r=>r.ref)).size,20);
+ const duplicates=await Promise.all(customers.map(p=>post("/api/orders",p)));for(let i=0;i<20;i++)assert.equal((await duplicates[i].json()).ref,rows[i].ref);
+ const first=rows[0];assert.equal((await post("/api/staff/workflow",{ref:first.ref,state:"ready"},admin)).status,409);
+ assert.equal((await post("/api/staff/release",{table:2,expires:reservations[0].expires},guest)).status,403);
+ assert.equal((await post("/api/staff/release",{table:2,expires:reservations[0].expires-1},admin)).status,409);
+ assert.equal((await post("/api/staff/release",{table:2,expires:reservations[0].expires},admin)).status,200);
+ const newHolder="f".repeat(64);assert.equal((await post("/api/tables/claim",{table:2,holder:newHolder})).status,200);
+ assert.equal((await post("/api/staff/release",{table:2,expires:reservations[0].expires},admin)).status,409);
+ const holdsMine=await(await call("/api/tables",{headers:{"X-Table-Holder":newHolder}})).json();assert.equal(holdsMine.tables.find(t=>t.table_no===2).mine,1);
+ assert.equal((await post("/api/staff/payment",{ref:first.ref,method:"cash"},admin)).status,200);
+ for(const state of ["preparing","ready","done"]){const response=await post("/api/staff/workflow",{ref:first.ref,state},admin);assert.equal(response.status,200);assert.equal((await response.json()).status,state);assert.equal((await(await call("/api/orders/status?key="+customers[0].key)).json()).status,state)}
+ assert.equal((await post("/api/staff/workflow",{ref:first.ref,state:"preparing"},admin)).status,409);
+});
+test("WhatsApp only after authorized payment, exactly one request, no public phone number",async()=>{
+ const guest={origin:site,"content-type":"application/json"},post=(path,p,headers=guest)=>call(path,{method:"POST",headers,body:JSON.stringify(p)});
+ const p={table:25,holder:"8".repeat(64),key:"9".repeat(64),items:[{id:0,size:"S",qty:1}],phone:"+37120000000",wa_consent:true,language:"ru"};
+ assert.equal((await post("/api/tables/claim",p)).status,200);
+ assert.equal((await post("/api/orders",p)).status,409,"no phone collection while not configured");
+ env.WA_PHONE_NUMBER_ID="123";env.WA_ACCESS_TOKEN="mock-token-not-a-real-credential";env.WA_GRAPH_VERSION="v27.0";env.WA_CONFIRM_TEMPLATE="order_confirmed";
+ let sends=0;const original=globalThis.fetch;
+ globalThis.fetch=async(url,init)=>{assert.match(url,/graph.facebook.com\/v27.0\/123\/messages/);const payload=JSON.parse(init.body);assert.equal(payload.to,"37120000000");assert.equal(payload.type,"template");assert.equal(payload.template.language.code,"ru");sends++;return new Response(JSON.stringify({messages:[{id:"fake-message-id"}]}),{status:200})};
+ try{
+  const o=await(await post("/api/orders",p)).json();assert.equal(o.whatsapp_status,"waiting_payment");assert.equal(o.customer_phone,undefined);assert.equal(sends,0);
+  const responses=await Promise.all(Array.from({length:3},()=>post("/api/staff/payment",{ref:o.ref,method:"cash"},admin)));assert.ok(responses.every(r=>r.status===200));assert.equal(sends,1);
+  assert.equal((await(await call("/api/orders/status?key="+p.key)).json()).whatsapp_status,"submitted");assert.equal(db.prepare("SELECT customer_phone FROM table_orders WHERE ref=?").get(o.ref).customer_phone,null);
+  assert.equal((await post("/api/staff/whatsapp-retry",{ref:o.ref},admin)).status,409);assert.equal(sends,1);
+ }finally{globalThis.fetch=original;for(const k of ["WA_PHONE_NUMBER_ID","WA_ACCESS_TOKEN","WA_GRAPH_VERSION","WA_CONFIRM_TEMPLATE"])delete env[k]}
+});
+test("direct kitchen login keeps station selection",async()=>{
+ const page=await call("/staff?view=kitchen");assert.match(await page.text(),/action="\/staff\/login\?view=kitchen"/);
+ assert.equal(page.headers.get("referrer-policy"),"same-origin");
+ const response=await call("/staff/login?view=kitchen",{method:"POST",headers:{origin:site,"CF-Connecting-IP":"192.0.2.3"},body:new URLSearchParams({password:env.STAFF_PASSWORD})});
+ assert.equal(response.status,303);assert.equal(response.headers.get("location"),"/staff?view=kitchen")
 });
