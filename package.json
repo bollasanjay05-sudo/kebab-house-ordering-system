@@ -1,0 +1,11 @@
+{
+  "name": "kebab-house-dzirciema",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "validate": "node scripts/validate-artifact.mjs",
+    "test": "node --test scripts/test.mjs",
+    "dev": "node scripts/preview.mjs"
+  }
+}
