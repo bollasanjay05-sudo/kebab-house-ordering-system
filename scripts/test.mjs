@@ -271,3 +271,9 @@ test("closing checklist: role authentication, Riga closing windows, untouched oi
   assert.match(html,/id="closingDialog"/);assert.match(js,/dialog.showModal\(\)/);assert.match(js,/kh-closing-ack-/);assert.match(js,/setInterval\(refreshClosing,30000\)/);
  }finally{Date.now=originalNow}
 });
+test("all photographed menu categories have Latvian and Russian translations",async()=>{
+ const code=await(await call("/catalog.js")).text(),dictCode=await(await call("/i18n.js")).text();
+ const {default:items}=await import("data:text/javascript;base64,"+Buffer.from(code+"\nexport default allowedMenu").toString("base64"));
+ const {default:dict}=await import("data:text/javascript;base64,"+Buffer.from(dictCode+"\nexport default translations").toString("base64"));
+ for(const c of new Set(items.map(x=>x.category)))assert.ok(dict[c]?.every(x=>x.trim().length),c);
+});

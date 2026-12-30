@@ -80,3 +80,4 @@ Object.assign(translations,{
 "Ordering is closed":["Pasūtījumi ir slēgti","Прием заказов закрыт"],
 "Ordering is closed. You can browse the menu, but new orders are paused.":["Pasūtījumi ir slēgti. Ēdienkarti var apskatīt, bet jauni pasūtījumi netiek pieņemti.","Прием заказов закрыт. Меню можно просматривать, но новые заказы не принимаются."]
 });
+Object.assign(translations,{"Meal deals":["Komplekti","Комбо"],"Soups":["Zupas","Супы"]});
