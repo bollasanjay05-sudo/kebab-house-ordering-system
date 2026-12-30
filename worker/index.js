@@ -17,6 +17,7 @@ export default {async fetch(request,env,ctx){
  }
  const gate=await orderGateRoutes(request,env,url);if(gate)return gate;
  const closing=await closingRoutes(request,env,url);if(closing)return closing;
+ const recipes=await recipeRoutes(request,env,url);if(recipes)return recipes;
  const manage=await managementRoutes(request,env,url);if(manage)return manage;
  if(path==="/"&&request.method==="GET")return new Response(HTML,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}});
  if(path==="/app.js"&&request.method==="GET")return new Response(CLIENT,{headers:{"content-type":"text/javascript; charset=utf-8","cache-control":"no-store"}});
@@ -78,7 +79,7 @@ export default {async fetch(request,env,ctx){
     if(!await ordersOpen(env))return json({error:"Ordering is closed"},409);
     const hold=await env.DB.prepare("SELECT holder,expires_at FROM table_claims WHERE table_no=?").bind(p.table).first();if(!hold||hold.holder!==p.holder||hold.expires_at<=now)return json({error:"Table reservation expired"},409);
     const avail=(await env.DB.prepare("SELECT item_id FROM item_availability WHERE available=0").all()).results||[];const sold=new Set(avail.map(x=>x.item_id));let total=0,items=[],seen=new Set();
-    for(const i of p.items){const m=MENU.find(x=>x.id===i.id),size=m?.sizes.find(s=>s.label===i.size),key=i.id+":"+i.size;if(!m||m.counterOnly||!size||!Number.isInteger(i.qty)||i.qty<1||i.qty>25||seen.has(key))return json({error:"Invalid item"},400);if(sold.has(i.id)||m.priceConfirmed===false)return json({error:"Item unavailable or price not confirmed"},409);seen.add(key);total+=size.price*i.qty;items.push({id:m.id,name:m.name,lv:m.lv,ru:m.ru,size:size.label,qty:i.qty,price:size.price})}
+    for(const i of p.items){if(!i||typeof i!=="object")return json({error:"Invalid item"},400);const m=MENU.find(x=>x.id===i.id),size=m?.sizes.find(s=>s.label===i.size),sauce=i.sauce==null||i.sauce===""?null:SAUCE_OPTIONS.find(x=>x.id===i.sauce),key=i.id+":"+i.size+":"+(sauce?.id||"");if(!m||m.counterOnly||!size||!Number.isInteger(i.qty)||i.qty<1||i.qty>25||seen.has(key)||((i.sauce!=null&&i.sauce!=="")&&(!m.sauceChoice||!sauce)))return json({error:"Invalid item or sauce"},400);if(sold.has(i.id)||m.priceConfirmed===false)return json({error:"Item unavailable or price not confirmed"},409);seen.add(key);total+=size.price*i.qty;items.push({id:m.id,name:m.name,lv:m.lv,ru:m.ru,size:size.label,qty:i.qty,price:size.price,...(sauce?{sauce:sauce.id,sauceName:sauce.name,sauceLv:sauce.lv,sauceRu:sauce.ru}:{})})}
     if(total>50000)return json({error:"Order too large"},400);
     let phone=null;if(p.wa_consent===true){if(!waConfigured(env))return json({error:"WhatsApp confirmation unavailable"},409);if(typeof p.phone!=="string"||!/^\+[1-9]\d{7,14}$/.test(p.phone))return json({error:"Invalid WhatsApp number"},400);phone=p.phone;}
 const notes=typeof p.notes==="string"?p.notes.trim().slice(0,400):"";const language=["lv","ru","en"].includes(p.language)?p.language:"lv";const loyalty=typeof p.loyalty==="string"&&/^KH-[A-F0-9]{16}$/.test(p.loyalty)?p.loyalty:null;
@@ -107,7 +108,7 @@ const notes=typeof p.notes==="string"?p.notes.trim().slice(0,400):"";const langu
      if(original.total!==p.expected_total||original.items!==p.expected_items)return json({error:"Order amount or items changed. Review before taking payment."},409);
      await env.DB.prepare("UPDATE table_orders SET status='accepted',payment_method=?,accepted_at=?,whatsapp_status=CASE WHEN customer_phone IS NULL THEN 'none' ELSE 'queued' END WHERE ref=? AND status='pending' AND total=? AND items=?").bind(p.method,now,p.ref,p.expected_total,p.expected_items).run();
     }
-    const row=await env.DB.prepare("SELECT * FROM table_orders WHERE ref=?").bind(p.ref).first();if(!row)return json({error:"Order not found"},404);if(row.status==="pending")return json({error:"Order changed; refresh before taking payment"},409);if(row.payment_method!==p.method)return json({error:"Payment already confirmed using another method"},409);if(row.whatsapp_status==="queued"){const task=scheduleWA(row.ref);if(!ctx?.waitUntil)await task;}return json(staffOrder(await env.DB.prepare("SELECT * FROM table_orders WHERE ref=?").bind(p.ref).first()));
+    const row=await env.DB.prepare("SELECT * FROM table_orders WHERE ref=?").bind(p.ref).first();if(!row)return json({error:"Order not found"},404);if(row.status==="pending")return json({error:"Order changed; refresh before taking payment"},409);if(row.payment_method!==p.method)return json({error:"Payment already confirmed using another method"},409);if(row.whatsapp_status==="queued"){const task=scheduleWA(row.ref);if(!ctx?.waitUntil)await task;}return json({...staffOrder(await env.DB.prepare("SELECT * FROM table_orders WHERE ref=?").bind(p.ref).first()),inventory:await recipeOutcome(env,p.ref)});
    }
    if(path==="/api/staff/release"&&request.method==="POST"){
     const p=await readJSON(request);if(!validTable(p.table)||!Number.isSafeInteger(p.expires))return json({error:"Invalid table reservation"},400);

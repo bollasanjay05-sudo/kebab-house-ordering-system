@@ -24,9 +24,18 @@ async function managementRoutes(request,env,url){
    if(method!=="POST")return bad("Method not allowed",405);
    const v=await readJSON(request),name=cleanText(v.name,100),unit=cleanText(v.unit,30),quantity=v.quantity;
    if(!name||!unit||typeof quantity!=="number"||!Number.isFinite(quantity)||quantity<0||quantity>1000000)return bad("Invalid stock entry");
-   const existing=await env.DB.prepare("SELECT name FROM stock_inventory WHERE name=?").bind(name).first();
+   const existing=await env.DB.prepare("SELECT name,unit,quantity,updated_at FROM stock_inventory WHERE name=?").bind(name).first();
+   if(existing&&existing.unit!==unit){
+    const used=await env.DB.prepare("SELECT 1 AS used FROM recipe_current c JOIN recipe_versions v ON v.item_id=c.item_id AND v.size=c.size AND v.revision=c.revision,json_each(v.components) j WHERE json_extract(j.value,'$.name')=? COLLATE NOCASE LIMIT 1").bind(existing.name).first();
+    if(used)return bad("Stock unit is used by a recipe; remove it from recipes before changing units",409);
+   }
    if(!existing){const count=await env.DB.prepare("SELECT COUNT(*) AS n FROM stock_inventory").first();if(count.n>=500)return bad("Inventory limit reached",409)}
-   await env.DB.prepare("INSERT INTO stock_inventory(name,quantity,unit,updated_at) VALUES(?,?,?,?) ON CONFLICT(name) DO UPDATE SET quantity=excluded.quantity,unit=excluded.unit,updated_at=excluded.updated_at").bind(name,quantity,unit,Date.now()).run();
+   let saved;
+   if(existing){
+    if(v.expected_quantity!==existing.quantity||v.expected_unit!==existing.unit||v.expected_updated_at!==existing.updated_at)return bad("Inventory changed; refresh and recount before saving",409);
+    saved=await env.DB.prepare("UPDATE stock_inventory SET quantity=?,unit=?,updated_at=MAX(updated_at+1,?) WHERE name=? AND quantity=? AND unit=? AND updated_at=? AND (unit=? OR NOT EXISTS (SELECT 1 FROM recipe_current c JOIN recipe_versions rv ON rv.item_id=c.item_id AND rv.size=c.size AND rv.revision=c.revision,json_each(rv.components) j WHERE json_extract(j.value,'$.name')=stock_inventory.name COLLATE NOCASE))").bind(quantity,unit,Date.now(),existing.name,existing.quantity,existing.unit,existing.updated_at,unit).run();
+   }else saved=await env.DB.prepare("INSERT OR IGNORE INTO stock_inventory(name,quantity,unit,updated_at) VALUES(?,?,?,?)").bind(name,quantity,unit,Date.now()).run();
+   if(!saved.meta?.changes)return bad("Stock or recipe changed; refresh and recount before saving",409);
    return json({ok:true});
   }
   if(p==="/api/staff/totals"&&method==="GET"){let d=rigaDate(Date.now());let next=new Date(Date.parse(d+"T00:00:00Z")+86400000).toISOString().slice(0,10);return json(await totals(env,localStart(d),localStart(next)))}
@@ -38,13 +47,17 @@ async function managementRoutes(request,env,url){
    if(row.status!=="pending")return bad("Paid orders must be corrected against the fiscal POS; recorded payment cannot be changed here",409);
    if(row.total!==v.expected_total||row.items!==v.expected_items)return bad("Order changed; refresh first",409);
    const old=JSON.parse(row.items),disabled=new Set(((await env.DB.prepare("SELECT item_id FROM item_availability WHERE available=0").all()).results||[]).map(x=>x.item_id));
-   let items=[],seen=new Set(),total=0;
+   let items=[],seen=new Set(),total=0,baseQty=new Map();
    for(const i of v.items){
-    const m=MENU.find(x=>x.id===i.id),size=m?.sizes.find(s=>s.label===i.size),key=i.id+":"+i.size,prior=old.find(x=>x.id===i.id&&x.size===i.size);
-    if(!m||m.counterOnly||!size||!Number.isInteger(i.qty)||i.qty<1||i.qty>25||seen.has(key))return bad("Invalid item");
-    if((disabled.has(i.id)||m.priceConfirmed===false)&&(!prior||i.qty>prior.qty))return bad("Item unavailable",409);
-    seen.add(key);const price=prior?.price??size.price;
-    items.push({id:m.id,name:m.name,lv:m.lv,ru:m.ru,size:size.label,qty:i.qty,price});total+=price*i.qty;
+    if(!i||typeof i!=="object"||!Number.isInteger(i.id)||typeof i.size!=="string"||!Number.isInteger(i.qty)||i.qty<1||i.qty>25)return bad("Invalid item");
+    const m=MENU.find(x=>x.id===i.id),size=m?.sizes.find(s=>s.label===i.size),sauce=i.sauce==null||i.sauce===""?null:SAUCE_OPTIONS.find(x=>x.id===i.sauce),baseKey=i.id+":"+i.size,key=baseKey+":"+(sauce?.id||"");
+    const priorBase=old.filter(x=>x.id===i.id&&x.size===i.size),prior=priorBase.find(x=>(x.sauce||"")===(sauce?.id||"")),priorQty=priorBase.reduce((a,x)=>a+x.qty,0);
+    if(seen.has(key)||((i.sauce!=null&&i.sauce!=="")&&(!sauce||(!m?.sauceChoice&&!prior))))return bad("Invalid item or sauce");
+    const aggregate=(baseQty.get(baseKey)||0)+i.qty;baseQty.set(baseKey,aggregate);
+    if(!m||m.counterOnly||!size){if(!prior||i.qty>prior.qty)return bad("Removed item cannot be added or increased",409);seen.add(key);items.push({...prior,qty:i.qty});total+=prior.price*i.qty;continue}
+    if((disabled.has(i.id)||m.priceConfirmed===false)&&aggregate>priorQty)return bad("Item unavailable",409);
+    seen.add(key);const price=prior?.price??(priorBase.length?priorBase[0].price:size.price);
+    items.push({id:m.id,name:m.name,lv:m.lv,ru:m.ru,size:size.label,qty:i.qty,price,...(sauce?{sauce:sauce.id,sauceName:sauce.name,sauceLv:sauce.lv,sauceRu:sauce.ru}:{})});total+=price*i.qty;
    }
    if(total>50000)return bad("Order too large");
    const changed=await env.DB.prepare("INSERT INTO order_edits(id,ref,reason,old_items,new_items,old_notes,new_notes,old_total,new_total,edited_at) SELECT ?,ref,?,items,?,notes,?,total,?,? FROM table_orders WHERE ref=? AND status='pending' AND total=? AND items=? AND notes=?").bind(crypto.randomUUID(),reason,JSON.stringify(items),notes,total,Date.now(),v.ref,row.total,row.items,row.notes).run();
