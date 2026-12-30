@@ -1,11 +1,10 @@
 "use strict";
 const $=id=>document.getElementById(id), euro=amount=>new Intl.NumberFormat("en-IE",{style:"currency",currency:"EUR"}).format(amount/100), node=(tag,text,cl)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cl)e.className=cl;return e},button=(text,action,cl)=>{const b=node("button",text,cl);b.onclick=action;return b};
-const view=new URLSearchParams(location.search).get("view"),kitchen=view==="kitchen",managing=view==="manager";
-document.body.classList.add(kitchen?"kitchen-mode":managing?"manager-mode":"cashier-mode");
-$(kitchen?"kitchenLink":managing?"managerLink":"cashierLink").setAttribute("aria-current","page");
-$("stationTitle").textContent=kitchen?"Kitchen • Dzirciema":managing?"Manager • Dzirciema":"Cashier / Reception • Dzirciema";
-$("stationHint").textContent=kitchen?"Paid orders ring until every new order is accepted. Mark food ready when prepared.":managing?"Review orders, manage stock, edit unpaid orders, and release tables.":"Take payment first, send orders to the kitchen and hand over ready meals.";
-if(managing){$("enableSound").classList.add("hidden");$("soundHelp").classList.add("hidden")}
+const view=new URLSearchParams(location.search).get("view"),kitchen=view==="kitchen",managing=!kitchen;
+document.body.classList.add(kitchen?"kitchen-mode":"cashier-mode");
+$(kitchen?"kitchenLink":"cashierLink").setAttribute("aria-current","page");
+$("stationTitle").textContent=kitchen?"Kitchen • Dzirciema":"Cashier / Manager • Dzirciema";
+$("stationHint").textContent=kitchen?"Paid orders ring until every new order is accepted. Mark food ready when prepared.":"Take payments, hand over ready meals, manage orders, inventory and table reservations.";
 $("paymentTotals").classList.toggle("hidden",kitchen);
 $("inventoryPanel").classList.toggle("hidden",!kitchen&&!managing);
 let orders=[],tables=[],disabled=new Set(),busy=new Set(),loading=false,waConfigured=false,audio=null,sound=false,lastReady=new Set(),ringTimer=null,lastStock="",refreshGen=0,historyOpen=false,historyOrders=[],historyNext=null,historyLoading=false;
@@ -21,14 +20,13 @@ function ping(){if(!sound||audio?.state!=="running")return;const n=audio.current
 }
 $("enableSound").onclick=async()=>{try{if(!audio)audio=new (window.AudioContext||window.webkitAudioContext)();await audio.resume();sound=true;$("enableSound").textContent="Alerts enabled • test sound";$("enableSound").classList.add("active");ping();updateAlert()}catch{status("Sound unavailable. Enable browser audio and keep volume on.")}};
 function updateAlert(){
- if(managing)return;
  const waiting=orders.filter(o=>o.status==="accepted"),ready=orders.filter(o=>o.status==="ready");
  const board=$("alertBoard"),active=kitchen?waiting.length:ready.length;
  board.classList.toggle("hidden",!active);board.classList.toggle("ringing",kitchen&&active>0);
  board.textContent=active?(kitchen?active+" NEW PAID ORDER(S) • ACCEPT TO STOP ALERT":active+" ORDER(S) READY FOR PICKUP"):"";
  if(kitchen){if(waiting.length&&ringTimer===null){ping();ringTimer=setInterval(()=>{if(orders.some(o=>o.status==="accepted"))ping()},2500)}else if(!waiting.length&&ringTimer!==null){clearInterval(ringTimer);ringTimer=null}}
  else{const current=new Set(ready.map(o=>o.ref));if([...current].some(r=>!lastReady.has(r)))ping();lastReady=current}
- document.title=active?"("+active+") "+(kitchen?"New orders":"Ready for pickup"):"Kebab & Sushi House • "+(kitchen?"Kitchen":"Cashier");
+ document.title=active?"("+active+") "+(kitchen?"New orders":"Ready for pickup"):"Kebab & Sushi House • "+(kitchen?"Kitchen":"Cashier / Manager");
 }
 function confirmation(o){return ({en:"Your order "+o.ref+" has been received and payment confirmed. We are preparing your food.",lv:"Tavs pasūtījums "+o.ref+" ir saņemts, apmaksa apstiprināta. Sākam gatavot ēdienu.",ru:"Ваш заказ "+o.ref+" принят, оплата подтверждена. Мы готовим ваше блюдо."})[o.language]||"Your order "+o.ref+" is confirmed."}
 const labels={pending:"UNPAID",accepted:"NEW • PAID",preparing:"PREPARING",ready:"READY",done:"COLLECTED"};

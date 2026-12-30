@@ -277,3 +277,14 @@ test("all photographed menu categories have Latvian and Russian translations",as
  const {default:dict}=await import("data:text/javascript;base64,"+Buffer.from(dictCode+"\nexport default translations").toString("base64"));
  for(const c of new Set(items.map(x=>x.category)))assert.ok(dict[c]?.every(x=>x.trim().length),c);
 });
+
+test("cashier and manager share the same station with pickup alerts and management controls",async()=>{
+ const html=await(await call("/staff?view=cashier",{headers:admin})).text(),js=await(await call("/staff.js",{headers:admin})).text();
+ assert.match(html,/id="cashierLink">Cashier \/ Manager/);assert.doesNotMatch(html,/id="managerLink"/);
+ assert.match(html,/\.cashier-mode \.manager-only\{display:block\}/);
+ assert.match(js,/kitchen=view==="kitchen",managing=!kitchen/);assert.match(js,/kitchen\?"kitchen-mode":"cashier-mode"/);
+ assert.doesNotMatch(js,/if\(managing\)return;/);assert.match(js,/if\(kitchen\).*warning/s);assert.match(js,/if\(managing&&o.status==="pending"\)add\("Edit order"/);
+ assert.match(js,/Open orders/);assert.match(js,/Close orders/);assert.match(js,/closingConfig/);assert.match(js,/\/api\/staff\/inventory/);
+ const legacy=await(await call("/staff?view=manager",{headers:admin})).text();assert.equal(legacy,html);
+ const kitchen=await(await call("/staff?view=kitchen",{headers:admin})).text();assert.equal(kitchen,html);
+});
