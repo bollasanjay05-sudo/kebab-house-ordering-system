@@ -4,7 +4,7 @@ db.exec(await readFile('drizzle/0001_loyalty.sql','utf8'));
 db.exec(await readFile('drizzle/0002_orders.sql','utf8'));
 db.exec(await readFile('drizzle/0003_staff_login.sql','utf8'));
 db.exec(await readFile('drizzle/0004_workflow.sql','utf8'));
-db.exec(await readFile('drizzle/0005_management.sql','utf8'));db.exec(await readFile('drizzle/0005_management.sql','utf8'));
+db.exec(await readFile('drizzle/0005_management.sql','utf8'));db.exec(await readFile('drizzle/0005_management.sql','utf8'));db.exec(await readFile('drizzle/0006_closing_tasks.sql','utf8'));db.exec(await readFile('drizzle/0007_order_gate.sql','utf8'));db.exec(await readFile('drizzle/0006_closing_tasks.sql','utf8'));db.exec(await readFile('drizzle/0007_order_gate.sql','utf8'));
 const env={OWNER_PASSWORD:'local-test-owner-password-only',STAFF_PASSWORD:'local-test-only-password',SESSION_SECRET:'local-test-only-secret-not-for-production',DB:{prepare(sql){const stmt=db.prepare(sql);return {all:async()=>({results:stmt.all()}),first:async()=>stmt.get(),bind(...a){return{run:async()=>({meta:stmt.run(...a)}),first:async()=>stmt.get(...a),all:async()=>({results:stmt.all(...a)})}}}}}};
 const site='https://example.test';
 const rawCall=(path,init={})=>worker.fetch(new Request(site+path,init),env);
@@ -207,4 +207,67 @@ test("public request throttling rejects abuse without blocking a normal 20-user 
  const req=()=>rawCall("/api/tables/claim",{method:"POST",headers:h,body:"{}"});
  for(let i=0;i<120;i++)assert.equal((await req()).status,400);
  assert.equal((await req()).status,429);
+});
+test("manager closes/reopens ordering atomically without deleting existing orders",async()=>{
+ const guest={origin:site,"content-type":"application/json"};
+ const post=(path,p,headers=guest)=>rawCall(path,{method:"POST",headers,body:JSON.stringify(p)});
+ const get=async()=>await(await call("/api/order-state")).json();
+ assert.deepEqual(await get(),{open:true});
+ assert.equal((await post("/api/staff/order-state",{open:false,revision:0})).status,403);
+ assert.equal((await post("/api/staff/order-state",{open:false,revision:0},{...admin,origin:"https://other.invalid"})).status,403);
+ db.prepare("DELETE FROM table_claims WHERE table_no IN (29,30)").run();
+ const holder="9a".repeat(32),key="9b".repeat(32),newKey="9c".repeat(32),order={table:30,holder,key,items:[{id:0,size:"S",qty:1}]};
+ assert.equal((await post("/api/tables/claim",{table:30,holder})).status,200);
+ const existing=await(await post("/api/orders",order)).json();assert.ok(existing.ref);
+ const gate=await(await call("/api/staff/order-state",{headers:admin})).json();
+ assert.equal((await post("/api/staff/order-state",{open:false,revision:gate.revision},admin)).status,200);
+ assert.deepEqual(await get(),{open:false});
+ assert.equal((await post("/api/tables/claim",{table:29,holder})).status,409);
+ assert.equal((await post("/api/orders",{...order,key:newKey})).status,409);
+ assert.equal((await(await post("/api/orders",order)).json()).ref,existing.ref);
+ assert.equal((await(await call("/api/orders/status?key="+key)).json()).status,"pending");
+ assert.equal((await post("/api/staff/payment",{ref:existing.ref,method:"card",expected_total:existing.total,expected_items:JSON.stringify(existing.items)},admin)).status,200);
+ assert.equal((await post("/api/staff/order-state",{open:true,revision:gate.revision},admin)).status,409);
+ const newer=await(await call("/api/staff/order-state",{headers:admin})).json();
+ assert.equal((await post("/api/staff/order-state",{open:true,revision:newer.revision},admin)).status,200);
+ assert.deepEqual(await get(),{open:true});
+ assert.equal((await post("/api/orders",{...order,key:newKey})).status,201);
+});
+
+test("closing checklist: role authentication, Riga closing windows, untouched oil anchor, recurrence and stale transitions",async()=>{
+ const originalNow=Date.now;
+ try{
+  let now=Date.parse('2026-12-28T20:29:00Z');Date.now=()=>now;// Monday, Riga 22:29.
+  const loginAt=async()=>{const r=await call('/staff/login',{method:'POST',headers:{origin:site},body:new URLSearchParams({password:env.STAFF_PASSWORD})});assert.equal(r.status,303);return {cookie:r.headers.get('set-cookie').split(';')[0],origin:site,'content-type':'application/json'}};
+  let staff=await loginAt();const read=async()=>{const r=await call('/api/staff/closing',{headers:staff});assert.equal(r.status,200);return r.json()};
+  const write=(path,data,heads=staff)=>call('/api/staff/closing/'+path,{method:'POST',headers:heads,body:JSON.stringify(data)});
+  assert.equal((await call('/api/staff/closing')).status,403);
+  let s=await read();assert.equal(s.today,'2026-12-28');assert.equal(s.window_day,null);assert.equal(s.config.close_time,null);
+  const garbage=s.tasks.find(t=>t.task_id==='garbage'),oil=s.tasks.find(t=>t.task_id==='oil'),cleaning=s.tasks.find(t=>t.task_id==='cleaning');
+  assert.equal(garbage.next_due,'2026-12-28');assert.equal(cleaning.next_due,'2027-01-03');assert.equal(oil.next_due,null);
+  assert.equal((await write('config',{close_time:'23:00',lead_minutes:30,expected_revision:0},{...staff,origin:'https://evil.test'})).status,403);
+  assert.equal((await write('config',{close_time:'25:00',lead_minutes:30,expected_revision:0})).status,400);
+  assert.equal((await write('config',{close_time:'23:00',lead_minutes:30,expected_revision:0})).status,200);
+  assert.equal((await write('config',{close_time:'22:00',lead_minutes:30,expected_revision:0})).status,409);
+  assert.equal((await read()).window_day,null);
+  now=Date.parse('2026-12-28T20:30:00Z');
+  s=await read();assert.equal(s.window_day,'2026-12-28');assert.ok(s.tasks.find(t=>t.task_id==='garbage').due);
+  assert.equal((await write('oil-date',{first_due:'2026-02-31',expected_revision:0})).status,400);
+  assert.equal((await write('oil-date',{first_due:'2026-12-28',expected_revision:0})).status,200);
+  assert.equal((await write('oil-date',{first_due:'2026-12-30',expected_revision:1})).status,409);
+  let note=await write('action',{task_id:'garbage',action:'not_done',expected_revision:0});assert.equal(note.status,200);
+  s=await note.json();assert.equal(s.tasks.find(t=>t.task_id==='garbage').next_due,'2026-12-28');
+  assert.equal((await write('action',{task_id:'garbage',action:'done',expected_revision:0})).status,409);
+  assert.equal((await write('action',{task_id:'cleaning',action:'done',expected_revision:0})).status,409);
+  const done=await write('action',{task_id:'oil',action:'done',expected_revision:1});assert.equal(done.status,200);assert.equal((await done.json()).tasks.find(t=>t.task_id==='oil').next_due,'2027-01-01');
+  assert.ok(db.prepare("SELECT COUNT(*) AS n FROM closing_task_events WHERE task_id='oil'").get().n===2);
+  now=Date.parse('2026-12-29T20:31:00Z');staff=await loginAt();s=await read();
+  assert.ok(s.tasks.find(t=>t.task_id==='garbage').overdue);assert.equal(s.window_day,'2026-12-29');
+  const g=await write('action',{task_id:'garbage',action:'done',expected_revision:1});assert.equal(g.status,200);assert.equal((await g.json()).tasks.find(t=>t.task_id==='garbage').next_due,'2027-01-04');
+  now=Date.parse('2027-01-03T20:31:00Z');staff=await loginAt();s=await read();assert.equal(s.tasks.find(t=>t.task_id==='cleaning').due,true);assert.equal(s.tasks.find(t=>t.task_id==='oil').overdue,true);
+  const c=await write('action',{task_id:'cleaning',action:'done',expected_revision:0});assert.equal(c.status,200);assert.equal((await c.json()).tasks.find(t=>t.task_id==='cleaning').next_due,'2027-01-10');
+  now=Date.parse('2027-01-03T21:40:00Z');s=await read();assert.equal((await write('config',{close_time:'00:00',lead_minutes:30,expected_revision:1})).status,200);s=await read();assert.equal(s.window_day,'2027-01-04');
+  const html=await(await call('/staff',{headers:staff})).text(),js=await(await call('/staff.js',{headers:staff})).text();
+  assert.match(html,/id="closingDialog"/);assert.match(js,/dialog.showModal\(\)/);assert.match(js,/kh-closing-ack-/);assert.match(js,/setInterval\(refreshClosing,30000\)/);
+ }finally{Date.now=originalNow}
 });

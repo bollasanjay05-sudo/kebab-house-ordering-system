@@ -73,3 +73,10 @@ Object.assign(translations,{
 
 Object.assign(translations,{
 "Salads":["Salāti","Салаты"],"Kids":["Bērniem","Детское меню"],"Extras":["Papildus","Дополнения"],"Desserts":["Deserti","Десерты"],"Hosomaki":["Hosomaki","Хосомаки"],"Maki rolls":["Maki rullīši","Маки роллы"],"Hot rolls":["Karstie rullīši","Горячие роллы"],"Tempura rolls":["Tempura rullīši","Темпура роллы"],"Nigiri":["Nigiri","Нигири"],"Sushi sets":["Suši komplekti","Суши-наборы"],"Poke and sushi mains":["Poke un suši ēdieni","Поке и блюда суши"],"Tea and coffee":["Tēja un kafija","Чай и кофе"],"Alcoholic drinks":["Alkoholiskie dzērieni","Алкогольные напитки"],"Cup":["Krūze","Чашка"],"Pot":["Tējkanna","Чайник"]});
+
+Object.assign(translations,{
+"Checking whether ordering is open":["Pārbaudām, vai pasūtījumi ir atvērti","Проверяем, открыт ли прием заказов"],
+"Ordering is open":["Pasūtījumi ir atvērti","Прием заказов открыт"],
+"Ordering is closed":["Pasūtījumi ir slēgti","Прием заказов закрыт"],
+"Ordering is closed. You can browse the menu, but new orders are paused.":["Pasūtījumi ir slēgti. Ēdienkarti var apskatīt, bet jauni pasūtījumi netiek pieņemti.","Прием заказов закрыт. Меню можно просматривать, но новые заказы не принимаются."]
+});

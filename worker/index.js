@@ -15,6 +15,8 @@ export default {async fetch(request,env,ctx){
   if(request.headers.get("origin")!==url.origin)return json({error:"Invalid origin"},403);
   if(!await publicRequestAllowed(request,env,path))return json({error:"Too many requests. Try again shortly."},429);
  }
+ const gate=await orderGateRoutes(request,env,url);if(gate)return gate;
+ const closing=await closingRoutes(request,env,url);if(closing)return closing;
  const manage=await managementRoutes(request,env,url);if(manage)return manage;
  if(path==="/"&&request.method==="GET")return new Response(HTML,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}});
  if(path==="/app.js"&&request.method==="GET")return new Response(CLIENT,{headers:{"content-type":"text/javascript; charset=utf-8","cache-control":"no-store"}});
@@ -59,11 +61,11 @@ export default {async fetch(request,env,ctx){
     const h=request.headers.get("X-Table-Holder");const rows=await env.DB.prepare("SELECT table_no,expires_at,CASE WHEN holder=? THEN 1 ELSE 0 END AS mine FROM table_claims WHERE expires_at>? ORDER BY table_no").bind(validKey(h)?h:"",now).all();return json({tables:rows.results||[]});
    }
    if(path==="/api/tables/claim"&&request.method==="POST"){
-    const p=await readJSON(request);if(!validTable(p.table)||!validKey(p.holder))return json({error:"Invalid table"},400);
+    const p=await readJSON(request);if(!validTable(p.table)||!validKey(p.holder))return json({error:"Invalid table"},400);if(!await ordersOpen(env))return json({error:"Ordering is closed"},409);
     // Atomic compare-and-swap: only an expired or unclaimed table may get a new holder.
-    await env.DB.prepare("INSERT INTO table_claims(table_no,holder,expires_at) VALUES(?,?,?) ON CONFLICT(table_no) DO UPDATE SET holder=excluded.holder,expires_at=excluded.expires_at WHERE table_claims.expires_at<=?").bind(p.table,p.holder,now+1200000,now).run();
+    await env.DB.prepare("INSERT INTO table_claims(table_no,holder,expires_at) SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM order_gate WHERE id=1 AND is_open=1) ON CONFLICT(table_no) DO UPDATE SET holder=excluded.holder,expires_at=excluded.expires_at WHERE table_claims.expires_at<=?").bind(p.table,p.holder,now+1200000,now).run();
     const row=await env.DB.prepare("SELECT holder,expires_at FROM table_claims WHERE table_no=?").bind(p.table).first();
-    if(row.holder!==p.holder||row.expires_at<=now)return json({error:"Table occupied",expires:row.expires_at},409);
+    if(!await ordersOpen(env))return json({error:"Ordering is closed"},409);if(!row||row.holder!==p.holder||row.expires_at<=now)return json({error:"Table occupied",expires:row?.expires_at},409);
     return json({table:p.table,expires:row.expires_at});
    }
    if(path==="/api/orders/status"&&request.method==="GET"){
@@ -73,6 +75,7 @@ export default {async fetch(request,env,ctx){
     const p=await readJSON(request);if(!validKey(p.key)||!validKey(p.holder)||!validTable(p.table)||!Array.isArray(p.items)||p.items.length<1||p.items.length>30)return json({error:"Invalid order"},400);
     const previous=await env.DB.prepare("SELECT * FROM table_orders WHERE order_key=?").bind(p.key).first();
     if(previous)return previous.holder===p.holder?json(publicOrder(previous)):json({error:"Invalid order key"},403);
+    if(!await ordersOpen(env))return json({error:"Ordering is closed"},409);
     const hold=await env.DB.prepare("SELECT holder,expires_at FROM table_claims WHERE table_no=?").bind(p.table).first();if(!hold||hold.holder!==p.holder||hold.expires_at<=now)return json({error:"Table reservation expired"},409);
     const avail=(await env.DB.prepare("SELECT item_id FROM item_availability WHERE available=0").all()).results||[];const sold=new Set(avail.map(x=>x.item_id));let total=0,items=[],seen=new Set();
     for(const i of p.items){const m=MENU.find(x=>x.id===i.id),size=m?.sizes.find(s=>s.label===i.size),key=i.id+":"+i.size;if(!m||m.counterOnly||!size||!Number.isInteger(i.qty)||i.qty<1||i.qty>25||seen.has(key))return json({error:"Invalid item"},400);if(sold.has(i.id)||m.priceConfirmed===false)return json({error:"Item unavailable or price not confirmed"},409);seen.add(key);total+=size.price*i.qty;items.push({id:m.id,name:m.name,lv:m.lv,ru:m.ru,size:size.label,qty:i.qty,price:size.price})}
@@ -82,8 +85,8 @@ const notes=typeof p.notes==="string"?p.notes.trim().slice(0,400):"";const langu
     const validLoyalty=loyalty&&(await env.DB.prepare("SELECT code FROM loyalty_cards WHERE code=?").bind(loyalty).first())?loyalty:null;
     const ref="KH-"+crypto.randomUUID().replace(/-/g,"").slice(0,10).toUpperCase();
     // Independently recheck hold and sold-out rows in the INSERT statement; duplicate request keys are idempotent.
-    const ins=await env.DB.prepare("INSERT OR IGNORE INTO table_orders(ref,order_key,table_no,holder,items,notes,total,language,loyalty,status,created_at,customer_phone,whatsapp_status) SELECT ?,?,?,?,?,?,?,?,?, 'pending',?,?,? WHERE EXISTS (SELECT 1 FROM table_claims WHERE table_no=? AND holder=? AND expires_at>?) AND NOT EXISTS (SELECT 1 FROM item_availability WHERE available=0 AND item_id IN (SELECT value FROM json_each(?)))").bind(ref,p.key,p.table,p.holder,JSON.stringify(items),notes,total,language,validLoyalty,now,phone,phone?"waiting_payment":"none",p.table,p.holder,Date.now(),JSON.stringify(items.map(i=>i.id))).run();
-    const saved=await env.DB.prepare("SELECT * FROM table_orders WHERE order_key=?").bind(p.key).first();if(!saved)return json({error:"Table or items changed"},409);if(saved.holder!==p.holder)return json({error:"Invalid order key"},403);return json(publicOrder(saved),ins.meta?.changes?201:200);
+    const ins=await env.DB.prepare("INSERT OR IGNORE INTO table_orders(ref,order_key,table_no,holder,items,notes,total,language,loyalty,status,created_at,customer_phone,whatsapp_status) SELECT ?,?,?,?,?,?,?,?,?, 'pending',?,?,? WHERE EXISTS (SELECT 1 FROM table_claims WHERE table_no=? AND holder=? AND expires_at>?) AND NOT EXISTS (SELECT 1 FROM item_availability WHERE available=0 AND item_id IN (SELECT value FROM json_each(?))) AND EXISTS(SELECT 1 FROM order_gate WHERE id=1 AND is_open=1)").bind(ref,p.key,p.table,p.holder,JSON.stringify(items),notes,total,language,validLoyalty,now,phone,phone?"waiting_payment":"none",p.table,p.holder,Date.now(),JSON.stringify(items.map(i=>i.id))).run();
+    const saved=await env.DB.prepare("SELECT * FROM table_orders WHERE order_key=?").bind(p.key).first();if(!saved)return json({error:await ordersOpen(env)?"Table or items changed":"Ordering is closed"},409);if(saved.holder!==p.holder)return json({error:"Invalid order key"},403);return json(publicOrder(saved),ins.meta?.changes?201:200);
    }
    if(path==="/api/staff/orders"&&request.method==="GET"){
     const rows=await env.DB.prepare("SELECT * FROM table_orders WHERE kitchen_state!='done' AND (status='accepted' OR created_at>?) ORDER BY created_at DESC LIMIT 200").bind(now-86400000).all();return json({orders:(rows.results||[]).map(staffOrder),whatsapp_configured:waConfigured(env)});
