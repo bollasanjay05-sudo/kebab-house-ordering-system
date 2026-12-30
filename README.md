@@ -1,108 +1,32 @@
-# Kebab House · Dzirciema table ordering
-
-**Deployed:** https://kebab-house-dzirciema.bollasanjay05.workers.dev/  
-**Cashier:** /staff?view=cashier  
-**Kitchen:** /staff?view=kitchen
-
-Payment → kitchen accepts → marks ready → cashier collects. Enable sound separately on both stations and keep both visible in separate windows or devices. Staff can free a table early. Guest status refreshes as it progresses. The shared database prevents double table claims; nine automated tests cover 20 concurrent guests and duplicate prevention.
-
-## WhatsApp confirmation setup
-
-Configure the authorized restaurant WhatsApp Business Platform number, with a production access token and an approved utility template with one positional parameter (order reference) in Latvian, Russian and English. Add these values in Cloudflare Worker runtime **Secrets**, never in GitHub or the frontend:
-
-- WA_PHONE_NUMBER_ID: business phone number ID, not telephone number
-- WA_ACCESS_TOKEN: production token with whatsapp_business_messaging permission
-- WA_GRAPH_VERSION: supported Graph API version, e.g. v27.0
-- WA_CONFIRM_TEMPLATE: approved template name, e.g. order_confirmed
-
-The customer checkbox/number input appears only when configuration is present; customer must opt in. Payment automatically claims and submits one template message per order. Failed or missing configuration is shown; uncertain delivery is not blindly retried. API submission is not proof of delivery. The template is not yet approved/connected.
-
-Migration 0004 was applied to the live D1 database using the dashboard console. For this existing database, do not replay 0004 manually; future schema changes must use new migrations. For a fresh database apply all migrations.
-
-
-Standalone restaurant ordering application on GitHub and Cloudflare Workers. Uses Cloudflare D1 for shared orders, table reservations, availability and loyalty. No ChatGPT or OpenAI identity headers are used.
-
-## Features
-- Customer page `/`: LV / RU / EN with sizes, cart, order number and 20-minute shared table claim.
-- Staff page `/staff`: separate password login; staff receive canonical English menu items. Confirm cash/card in the old POS before marking paid. Customer page shows confirmation after staff click.
-- Sold-out switches and loyalty stamps. Local opt-in nearby reminder works only while the page is open.
-- WhatsApp opens a prefilled order to the branch number; the customer must tap Send. Payment confirmations have a Business API integration requiring authorized credentials and approved templates. No automatic background marketing or fiscal printer connection.
-
-## 1. GitHub (private)
-Install Node.js 24 LTS and Git. Unzip the project, create an **empty private** repo in your GitHub account called `kebab-house-dzirciema`. From this folder, run:
-
-```
-npm run build
-npm test
-npm run validate
-git init -b main
-git add .
-git commit -m "Initial portable Kebab House ordering app"
-git remote add origin https://github.com/YOUR-USERNAME/kebab-house-dzirciema.git
-git push -u origin main
-```
-
-Sign in to GitHub when prompted. The included GitHub Actions workflow runs tests, rather than automatically publishing the app. Do not select GitHub Pages: it is static-only and unsuitable for this commercial ordering workflow.
-
-## 2. First deployment to your Cloudflare account (test only)
-Open a terminal in this repository. Run:
-
-```
-npx wrangler@4 login
-npx wrangler@4 d1 create kebab-house-dzirciema --jurisdiction eu
-```
-
-Use the newly returned database ID in the `database_id` field of `wrangler.jsonc`. If Wrangler offers to update the existing binding, ensure its name is `DB`, not another binding. Then apply the SQL migrations and test:
-
-```
-npx wrangler@4 d1 migrations apply DB --remote
+# Kebab & Sushi House — Dzirciema ordering system
+Existing Cloudflare Worker `kebab-house-dzirciema` and D1 binding `DB`. The current release uses the six photographed menus supplied on 30 December 2026. Preserve the existing URL and QR codes. Staff use English; customer UI supports Latvian, Russian and English.
+ 
+## Release changes
+- Complete photographed catalogue, stable historical item IDs, sizes and prices, customer-only WebP menu images. Representative menu photos and illustrations are identified. Alcohol, energy drinks and informational no-fries option are counter-only; the server rejects digital orders/edits containing them. Extras are line items; note which dish they apply to, and confirm with cashier.
+- Customer: menu, cart, 20-minute shared table claim, order number, pay-at-counter, manual WhatsApp confirmation, optional loyalty, privacy/storage/order-terms dialogues. No advertising or analytics trackers are included. Optional proximity reminders run on the device only.
+- Cashier `/staff?view=cashier`, kitchen `/staff?view=kitchen`, manager `/staff?view=manager`. Existing staff credential works across stations. These are station views of the same staff role, **not separate security roles**. Owner is an independent server-enforced role. Staff cash/card totals reflect payments confirmed in this system, not all POS sales.
+- Manager can revise unpaid items/quantity, retain existing line prices, and enter a reason recorded in the edit log. Paid orders cannot be silently repriced; manager can update kitchen instructions, audit the reason, and record any monetary correction in the existing fiscal POS. Kitchen and manager can maintain manual quantities by stock name/unit. Recipe-based inventory decrement is not implemented.
+- `/owner`: dedicated password, monthly cash/card/total reports, bestselling items, CSV (paid transactions), monthly bars, and owner-only archive of completed orders from staff history. Archives retain payment records and financial totals; archive reasons are retained. Reports show data from the web ordering system only. Export capped at 5,000 orders per selected month and on-screen history at newest 500; these bounds are surfaced. Review accounting requirements and retention with venue owner.
+- Security: server-validated item/size/quantity/prices, payment snapshot checks against concurrent edits, strict role-specific signed Secure/HttpOnly/SameSite cookies, login throttling, bounded JSON, same-origin POSTs, hashed-IP public mutation throttling, no-store private responses, restrictive browser security headers, server-only Cloudflare secrets. No software is unhackable; review access, backups, logs, owner-approved retention and privacy, platform limits, and rotate credentials before opening beyond current staff. Do not share owner credentials with staff.
+ 
+## Local validation
+```sh
 npm run build
 npm test
 npm run validate
 ```
-
-Generate two strong, independent random values with a password manager. Use at least 24 characters for the staff password and at least 32 characters for the session secret. Create a local file called `.dev.vars` (it is ignored by Git) with the following content, replacing both examples with your own values. Do not send real values in chat, commit them, or put them in the frontend.
-
-```dotenv
-STAFF_PASSWORD=REPLACE_WITH_STRONG_RANDOM_PASSWORD
-SESSION_SECRET=REPLACE_WITH_AN_INDEPENDENT_32_CHARACTER_OR_LONGER_SECRET
-```
-
-Deploy code and secrets together:
-
-```
-npx wrangler@4 deploy --secrets-file .dev.vars
-```
-
-Cloudflare prints the assigned HTTPS URL. Open it for customers and add `/staff` for staff. Staff password is entered in the login form, not the URL. Rotating either binding invalidates current sessions. Login is rate-limited; sessions use Secure, HttpOnly, SameSite cookies and expire after eight hours. Sign out on shared devices. The app rejects spoofed ChatGPT identity headers. This simple pilot uses a shared staff credential; individual staff accounts/audit trail are recommended for production.
-
-Update the GitHub repo with the new database ID (but **never** the secrets). For subsequent deployments use `npm run build` then `npx wrangler@4 deploy`. For automatic deploys from GitHub, connect the private repo to this same Worker in Cloudflare Workers Builds; build command `npm run build && npm test`, deploy command `npx wrangler@4 deploy`. Existing secrets are retained. Apply new D1 migrations deliberately before deployment.
-
-Official docs: https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/ ; https://developers.cloudflare.com/workers/configuration/secrets/ ; https://developers.cloudflare.com/d1/reference/migrations/.
-
-## 3. Test before printing QR codes
-- Use two devices, table 1: the second sees that it is unavailable. Test expiry.
-- Choose Russian or Latvian and place a TEST order without sending to WhatsApp. In staff mode verify English item names, amount and matching reference.
-- Mark a **simulated** payment accepted only as a designated test; guest receives localized confirmation. Check stock toggling and loyalty stamp duplication.
-- Confirm a visitor without the staff password cannot use the staff dashboard or change stock/payment.
-- Scan links of form `https://YOUR-WORKER.workers.dev/?table=1` for each confirmed physical table. The user must reserve on the page.
-
-Before opening this to unrestricted customer traffic: sample menu prices/options/allergens and table count must be verified, loyalty terms agreed, public abuse prevention (e.g. table-specific signed QR tokens and throttling), retention/privacy and deletion/cancellation/fulfillment workflow added, and POS/fiscal reporting tested. No existing demo orders or customer data were exported. Actual business pricing, table count and WhatsApp sender ownership require venue confirmation. Existing POS remains the record of cash and card sales.
-
-### Additional pricing references (23 Dec 2026)
-
-Only seven previously pending items were updated. The existing photographed menu prices, branch, table codes, and counter payment workflow remain unchanged.
-
-| Item | Price | Source |
-|---|---:|---|
-| Chicken Caesar wrap | €9.50 | [Wolt, Kebab House Vaidavas](https://wolt.com/lv/lva/riga/restaurant/kebab-house-riga-vaidavas) |
-| Crispy chicken wrap | €11.50 | [Wolt, Dzirciema](https://wolt.com/lv/lva/riga/restaurant/kebab-house-dzirciema-7a-riga) |
-| Mega plate + two 1.5 L drinks | €32.00 | [Wolt, Dzirciema](https://wolt.com/lv/lva/riga/restaurant/kebab-house-dzirciema-7a-riga) |
-| Kids' meal | €7.90 | [Wolt, Dzirciema](https://wolt.com/lv/lva/riga/restaurant/kebab-house-dzirciema-7a-riga) |
-| Spring rolls | €5.00 | [Kebab House official menu](https://www.kebabhouse.lv/kebabs-riga-edienkarte) |
-| Crodo Lemon Soda 0.33 L | €2.50 | [Bolt Food, Kebab House Dzirnavu](https://new-food.bolt.eu/lv-lv/3-riga/venue/378-kebab-house-dzirnavu/c/6192568757602413) |
-| Lemonade 0.5 L | €1.90 | [Kebab House official menu](https://www.kebabhouse.lv/kebabs-riga-edienkarte) |
-
-The two official-menu fallback items have no matching delivery-platform listing located. Cross-branch delivery prices can differ from the Dzirciema counter price. Staff should confirm serving availability and final prices before payment.
-
-Tablet cashier and kitchen stations have an Active orders / Completed orders switch. Completed history is protected and loads in pages of 50 (refresh to update). Kitchen uses a repeating warning tone until all new paid tickets are accepted; reception uses a distinct two-strike pickup bell. Enable audio once on each station after loading.
+`web/menu-images.json` contains the optimized image map. Optional individual WebP files in `web/menu-images/` override corresponding bundled assets. No credentials in the repository. Local preview only uses test secrets in environment variables; never use the live database for tests.
+ 
+## Production rollout — do in this order
+1. Confirm this release's source branch and the live Worker, its bindings, and existing deployed revision. Do not replace/clear the D1 database. Create a D1 export/Time Travel bookmark as appropriate; verify the existing 0000–0004 schema and production record counts. 
+2. Apply **only** the additive, replay-safe `drizzle/0005_management.sql` to existing database. It creates stock, audit, archive, request-throttle and paid-note tables/index/trigger. The old Worker remains compatible. If using Wrangler migrations, verify which migrations were previously registered; if uncertain execute the single 0005 file explicitly. Never blindly replay 0004 ALTER TABLE statements.
+3. In Worker settings add encrypted secret `OWNER_PASSWORD` (minimum 20 characters, different from staff password; choose/save securely). Keep `STAFF_PASSWORD` and `SESSION_SECRET` unchanged unless planned staff re-login and replace credentials through the secret store. Do not enter secrets in Git or chat.
+4. Deploy the tested source/build to existing Worker through Git integration. Refresh staff tablets after deployment; stale staff tabs cannot confirm unpaid payments without the new expected-price snapshot. Confirm the new version is active, guest menu/menu-image routes work, unauthenticated staff and owner routes denied, authorized owner can access report, and existing order history remains. Use a disposable local or staging database for destructive/charged-order tests only.
+5. The branch manager must approve photographed menu prices, supplied illustrations, allergens, age-controlled counter sales, business identity, terms and data-retention/privacy notice before relying on this publicly. Brand published terms identify the Dzirciema branch as SIA Dzirciema kebabs (50203444791); branch operator should confirm controller details. No physical POS integration, auto-WhatsApp or fiscal receipt issuance has been added. Reconcile all sales/refunds and taxes using actual POS. Do not test payments or send WhatsApp messages on production without separate approval.
+ 
+Official references for branch review:
+- https://www.kebabhouse.lv/noteikumi
+- https://www.kebabhouse.lv/privatuma-politika
+- https://www.dvi.gov.lv/lv/jaunums/dviskaidro-kadas-kludas-visbiezak-tiek-pielautas-sikdatnu-baneros
+- https://likumi.lv/ta/id/88009
+- https://likumi.lv/ta/id/324249-gramatvedibas-likums

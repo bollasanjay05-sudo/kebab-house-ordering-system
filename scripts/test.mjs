@@ -4,9 +4,11 @@ db.exec(await readFile('drizzle/0001_loyalty.sql','utf8'));
 db.exec(await readFile('drizzle/0002_orders.sql','utf8'));
 db.exec(await readFile('drizzle/0003_staff_login.sql','utf8'));
 db.exec(await readFile('drizzle/0004_workflow.sql','utf8'));
-const env={STAFF_PASSWORD:'local-test-only-password',SESSION_SECRET:'local-test-only-secret-not-for-production',DB:{prepare(sql){const stmt=db.prepare(sql);return {all:async()=>({results:stmt.all()}),bind(...a){return{run:async()=>({meta:stmt.run(...a)}),first:async()=>stmt.get(...a),all:async()=>({results:stmt.all(...a)})}}}}}};
+db.exec(await readFile('drizzle/0005_management.sql','utf8'));db.exec(await readFile('drizzle/0005_management.sql','utf8'));
+const env={OWNER_PASSWORD:'local-test-owner-password-only',STAFF_PASSWORD:'local-test-only-password',SESSION_SECRET:'local-test-only-secret-not-for-production',DB:{prepare(sql){const stmt=db.prepare(sql);return {all:async()=>({results:stmt.all()}),first:async()=>stmt.get(),bind(...a){return{run:async()=>({meta:stmt.run(...a)}),first:async()=>stmt.get(...a),all:async()=>({results:stmt.all(...a)})}}}}}};
 const site='https://example.test';
-const call=(path,init={})=>worker.fetch(new Request(site+path,init),env);
+const rawCall=(path,init={})=>worker.fetch(new Request(site+path,init),env);
+const call=(path,init={})=>{if(path==="/api/staff/payment"&&init.body&&typeof init.body==="string"){const p=JSON.parse(init.body);if(p.expected_total===undefined){const o=db.prepare("SELECT total,items FROM table_orders WHERE ref=?").get(p.ref);if(o)init={...init,body:JSON.stringify({...p,expected_total:o.total,expected_items:o.items})}}}return rawCall(path,init)};
 const login=await call('/staff/login',{method:'POST',headers:{origin:site},body:new URLSearchParams({password:env.STAFF_PASSWORD})});
 assert.equal(login.status,303);const session=login.headers.get('set-cookie').split(';')[0];
 const admin={cookie:session,origin:site,'content-type':'application/json'};
@@ -32,7 +34,7 @@ test('shared stock and manager authorization',async()=>{
  r=await call('/api/availability',{method:'POST',headers:admin,body:JSON.stringify({id:0,available:true})});assert.equal(r.status,200);
  assert.deepEqual(await (await call('/api/availability')).json(),{disabled:[],manager:false});
 });
-test('menu routes and WhatsApp configuration',async()=>{let html=await(await call('/')).text(),js=await(await call('/app.js')).text();assert.match(html,/Dzirciema iela 7A/);assert.doesNotMatch(html,/Dzirnavu iela 115/);assert.match(js,/37126650059/);assert.match(js,/https:\/\/wa\.me/);assert.match(js,/added to cart/);assert.match(await(await call("/catalog.js")).text(),/label:"L"/);assert.match(js,/location.href=wa\(order\)/)});
+test('menu routes and WhatsApp configuration',async()=>{let html=await(await call('/')).text(),js=await(await call('/app.js')).text();assert.match(html,/Dzirciema iela 7A/);assert.doesNotMatch(html,/Dzirnavu iela 115/);assert.match(js,/37126650059/);assert.match(js,/https:\/\/wa\.me/);assert.match(js,/added to cart/);assert.match(await(await call("/catalog.js")).text(),/"label":"L"/);assert.match(js,/location.href=wa\(order\)/)});
 
 test("loyalty card, manager award and no duplicate receipt",async()=>{
  const guest={origin:site,"content-type":"application/json"};
@@ -57,7 +59,7 @@ test("two devices cannot claim same table; payment gate and English canonical or
  assert.equal((await(await post("/api/tables/claim",{table:1,holder:h1})).json()).expires,one.expires);
  assert.equal((await post("/api/orders",{table:1,holder:h2,key,items:[{id:0,size:"L",qty:1}]})).status,409);
  const req={table:1,holder:h1,key,language:"ru",items:[{id:0,size:"L",qty:2}],total:1};
- let r=await post("/api/orders",req);assert.equal(r.status,201);const o=await r.json();assert.equal(o.total,1340);assert.equal(o.status,"pending");assert.equal(o.items[0].name,"Chicken kebab");assert.equal(o.language,"ru");
+ let r=await post("/api/orders",req);assert.equal(r.status,201);const o=await r.json();assert.equal(o.total,1580);assert.equal(o.status,"pending");assert.equal(o.items[0].name,"Chicken kebab");assert.equal(o.language,"ru");
  r=await post("/api/orders",req);assert.equal((await r.json()).ref,o.ref);
  assert.equal((await call("/staff")).status,401);assert.equal((await call("/staff",{headers:admin})).status,200);
  assert.equal((await call("/api/staff/orders")).status,403);
@@ -111,16 +113,24 @@ test("direct kitchen login keeps station selection",async()=>{
  assert.equal(response.status,303);assert.equal(response.headers.get("location"),"/staff?view=kitchen")
 });
 
-test("photo and sourced delivery prices match menu and server total",async()=>{
+test("photographed menu prices, variants, images and server total",async()=>{
  const code=await(await call("/catalog.js")).text();const {default:m}=await import("data:text/javascript;base64,"+Buffer.from(code+"\nexport default allowedMenu.map(m=>({...m,sizes:sizes(m)}))").toString("base64"));
- const byid=id=>m.find(x=>x.id===id);assert.deepEqual(byid(0).sizes.map(s=>s.price),[470,570,670]);assert.deepEqual(byid(15).sizes,[{label:"S",price:470},{label:"L",price:670}]);
- for(const [id,price] of [[4,950],[5,770],[6,820],[7,650],[8,700],[11,770],[12,770],[13,770],[14,770],[18,670],[19,600],[20,600],[21,600],[22,770],[24,520],[33,170],[34,210],[37,110]])assert.equal(byid(id).price,price);
- assert.deepEqual(m.filter(x=>x.priceConfirmed===false).map(x=>x.id),[]);for(const [id,price] of [[9,950],[10,1150],[16,3200],[17,790],[25,500],[35,250],[36,190]])assert.equal(byid(id).price,price);
+ const byid=id=>m.find(x=>x.id===id);assert.deepEqual(byid(0).sizes.map(s=>s.price),[500,690,790,990]);assert.deepEqual(byid(15).sizes,[{label:"L",price:700}]);assert.deepEqual(byid(11).sizes.map(s=>s.price),[740,940]);
+ for(const [id,price] of [[5,890],[6,820],[7,790],[8,850],[9,770],[10,770],[17,700],[18,870],[19,800],[20,800],[21,800],[22,900],[23,450],[24,520],[27,1190],[28,950],[29,850],[30,850],[31,820],[32,920],[33,170],[34,250],[37,130]])assert.equal(byid(id).price,price);
+ for(const id of [4,16,25,26,35,36,38,39,40,41])assert.equal(byid(id),undefined);
+ assert.ok(m.length>=220);assert.ok(m.every(x=>x.lv&&x.ru&&x.image&&x.sizes.every(v=>Number.isInteger(v.price))));
+ const imagePaths=new Set(m.map(x=>x.image));for(const path of imagePaths){const r=await call(path);assert.equal(r.status,200,path);assert.equal(r.headers.get("content-type"),"image/webp",path);assert.ok((await r.arrayBuffer()).byteLength>100,path)}
+ assert.equal((await call("/menu-images/missing.webp")).status,404);
  const headers={origin:site,"content-type":"application/json"};const holder="5".repeat(64),key="6".repeat(64);
  assert.equal((await call("/api/tables/claim",{method:"POST",headers,body:JSON.stringify({table:30,holder})})).status,200);
- const res=await call("/api/orders",{method:"POST",headers,body:JSON.stringify({table:30,holder,key,items:[{id:9,size:"Regular",qty:1}]})});assert.equal(res.status,201);assert.equal((await res.json()).total,950);
+ const restricted=m.find(x=>x.counterOnly);assert.ok(restricted);assert.equal((await call("/api/orders",{method:"POST",headers,body:JSON.stringify({table:30,holder,key,items:[{id:restricted.id,size:restricted.sizes[0].label,qty:1}]})})).status,400);
+ const res=await call("/api/orders",{method:"POST",headers,body:JSON.stringify({table:30,holder,key,items:[{id:9,size:"Regular",qty:1}]})});assert.equal(res.status,201);const o=await res.json();assert.equal(o.total,770);assert.equal(o.items[0].ru,byid(9).ru);
 });
-
+test("customer privacy and security headers; owner assets private",async()=>{
+ const page=await call("/");assert.equal(page.headers.get("x-content-type-options"),"nosniff");assert.equal(page.headers.get("x-frame-options"),"DENY");assert.match(page.headers.get("content-security-policy"),/script-src 'self'/);assert.match(page.headers.get("permissions-policy"),/geolocation=\(self\)/);
+ const html=await page.text();for(const id of ["privacyDialog","cookiesDialog","termsDialog","clearDevice"])assert.ok(html.includes('id="'+id+'"'));
+ assert.equal((await call("/owner.js")).status,403);assert.equal((await call("/owner.js",{headers:admin})).status,403);
+});
 test("completed history is staff-only, excludes active tickets and retrieves older orders",async()=>{
  assert.equal((await call("/api/staff/completed")).status,403);
  assert.equal((await call("/api/staff/completed?before=bad",{headers:admin})).status,400);
@@ -138,4 +148,63 @@ test("completed history paginates without duplicates even with identical complet
  const one=await (await call("/api/staff/completed",{headers:admin})).json();assert.equal(one.orders.length,50);assert.ok(one.next);
  const two=await (await call("/api/staff/completed?"+new URLSearchParams(one.next),{headers:admin})).json();assert.equal(two.orders.length,4);assert.equal(two.next,null);
  assert.equal(new Set([...one.orders,...two.orders].map(o=>o.ref)).size,54);
+});
+test("owner credential isolates report and archive operations; archived financial data remains",async()=>{
+ const ownLogin=await call('/owner/login',{method:'POST',headers:{origin:site},body:new URLSearchParams({password:env.OWNER_PASSWORD})});
+ assert.equal(ownLogin.status,303);assert.equal(ownLogin.headers.get('location'),'/owner');
+ const own={cookie:ownLogin.headers.get('set-cookie').split(';')[0],origin:site,'content-type':'application/json'};
+ const month=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Riga',year:'numeric',month:'2-digit'}).format(new Date());
+ assert.equal((await call('/owner',{headers:admin})).status,401);assert.equal((await call('/owner',{headers:own})).status,200);
+ assert.equal((await call('/api/owner/reports?month='+month,{headers:admin})).status,403);
+ assert.equal((await call('/api/staff/orders',{headers:own})).status,403);
+ const missing=await worker.fetch(new Request(site+'/owner',{headers:own}),{...env,OWNER_PASSWORD:undefined});assert.equal(missing.status,401);
+ const wrong=await call('/owner/login',{method:'POST',headers:{origin:site},body:new URLSearchParams({password:env.STAFF_PASSWORD})});assert.equal(wrong.status,401);
+ const report=await call('/api/owner/reports?month='+month,{headers:own});assert.equal(report.status,200);const before=await report.json();assert.equal(before.month,month);assert.equal(before.months.length,12);assert.equal(before.total,before.cash+before.card);
+ const order=db.prepare("SELECT ref FROM table_orders WHERE kitchen_state='done' AND status='accepted' AND accepted_at IS NOT NULL LIMIT 1").get();
+ const arch=(head,reason)=>call('/api/owner/archive',{method:'POST',headers:head,body:JSON.stringify({ref:order.ref,reason})});
+ assert.equal((await arch(admin,'archive test')).status,403);assert.equal((await arch({...own,origin:'https://evil.test'},'archive test')).status,403);assert.equal((await arch(own,'archive test')).status,200);assert.equal((await arch(own,'archive test')).status,409);
+ assert.ok(db.prepare("SELECT * FROM table_orders WHERE ref=?").get(order.ref));
+ const after=await(await call('/api/owner/reports?month='+month,{headers:own})).json();assert.equal(after.total,before.total);assert.equal(after.count,before.count);assert.ok(after.orders.some(o=>o.ref===order.ref&&o.archived_at));
+ assert.equal((await (await call('/api/staff/completed',{headers:admin})).json()).orders.some(o=>o.ref===order.ref),false);
+ const csv=await call('/api/owner/reports.csv?month='+month,{headers:own});assert.equal(csv.status,200);assert.match(csv.headers.get('content-type'),/text\/csv/);assert.match(await csv.text(),/Paid amount EUR/);
+});
+test("inventory and pending order modification reject malformed and stale edits, preserve paid data",async()=>{
+ const guest={origin:site,'content-type':'application/json'};
+ const post=(path,p,headers=admin)=>call(path,{method:"POST",headers,body:JSON.stringify(p)});
+ assert.equal((await call('/api/staff/inventory')).status,403);
+ assert.equal((await post('/api/staff/inventory',{name:'Chicken',quantity:-1,unit:'kg'})).status,400);
+ assert.equal((await post('/api/staff/inventory',{name:'Chicken',quantity:1,unit:'kg'})).status,200);
+ assert.equal((await post('/api/staff/inventory',{name:'chicken',quantity:5,unit:'kg'})).status,200);
+ assert.equal((await(await call('/api/staff/inventory',{headers:admin})).json()).items[0].quantity,5);
+ const raw=db.prepare("SELECT * FROM table_orders WHERE status='pending' LIMIT 1").get(),items=JSON.parse(raw.items);
+ const edit={ref:raw.ref,expected_total:raw.total,expected_items:raw.items,notes:'please adjust',reason:'missing item',items:items.map(x=>({id:x.id,size:x.size,qty:x.qty+1}))};
+ assert.equal((await post('/api/staff/modify',edit,guest)).status,403);
+ const changed=await post('/api/staff/modify',edit);assert.equal(changed.status,200);const saved=await changed.json();assert.ok(saved.total>raw.total);assert.equal(saved.notes,'please adjust');
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM order_edits WHERE ref=?').get(raw.ref).n,1);
+ assert.equal((await post('/api/staff/modify',edit)).status,409);
+ assert.equal((await post('/api/staff/payment',{ref:raw.ref,method:'card'})).status,200);
+ assert.equal((await post('/api/staff/modify',{...edit,expected_total:saved.total,expected_items:JSON.stringify(saved.items)})).status,409);
+ const today=await(await call('/api/staff/totals',{headers:admin})).json();assert.equal(today.total,today.cash+today.card);
+});
+
+test("payment rejects stale order or missing snapshot; paid kitchen note cannot change sales",async()=>{
+ const pending=db.prepare("SELECT * FROM table_orders WHERE status='pending' LIMIT 1").get();assert.ok(pending);
+ const payment=(p)=>rawCall("/api/staff/payment",{method:"POST",headers:admin,body:JSON.stringify({ref:pending.ref,method:"cash",...p})});
+ assert.equal((await payment({})).status,409);assert.equal((await payment({expected_total:pending.total+1,expected_items:pending.items})).status,409);
+ assert.equal((await payment({expected_total:pending.total,expected_items:pending.items})).status,200);
+ const post=(path,p,headers=admin)=>rawCall(path,{method:"POST",headers,body:JSON.stringify(p)});
+ const note={ref:pending.ref,notes:"No onions, as requested",reason:"customer request",expected_notes:pending.notes};
+ assert.equal((await post("/api/staff/paid-note",note,{origin:site,"content-type":"application/json"})).status,403);
+ assert.equal((await post("/api/staff/paid-note",note)).status,200);
+ assert.equal((await post("/api/staff/paid-note",note)).status,409);
+ const saved=db.prepare("SELECT * FROM table_orders WHERE ref=?").get(pending.ref);
+ assert.equal(saved.notes,note.notes);assert.equal(saved.total,pending.total);assert.equal(saved.items,pending.items);
+});
+
+test("public request throttling rejects abuse without blocking a normal 20-user group",async()=>{
+ const h={origin:site,"content-type":"application/json","CF-Connecting-IP":"192.0.2.100"};
+ // Malformed reservation payloads do not occupy a table; they still use the request budget.
+ const req=()=>rawCall("/api/tables/claim",{method:"POST",headers:h,body:"{}"});
+ for(let i=0;i<120;i++)assert.equal((await req()).status,400);
+ assert.equal((await req()).status,429);
 });
